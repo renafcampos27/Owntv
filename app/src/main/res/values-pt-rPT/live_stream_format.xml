@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_live_format">Formato da transmissão</string>
+    <string name="player_live_format_hls">HLS</string>
+    <string name="player_live_format_ts">TS direto</string>
+    <string name="player_live_format_chip">Formato · %1$s</string>
+    <string name="player_live_format_opening">A abrir em %1$s…</string>
+    <string name="settings_live_format_attempt">Tempo por tentativa HLS/TS</string>
+    <string name="settings_live_format_attempt_desc">Prazo de abertura antes de a OwnTV voltar a tentar. Tempos curtos podem expirar antes da primeira imagem.</string>
+    <string name="settings_channel_alternate_formats">Recuperação automática HLS/TS</string>
+    <string name="settings_channel_alternate_formats_desc">Tenta os dois formatos nos canais compatíveis. Num regresso rápido dentro do mesmo grupo, começa em TS.</string>
+    <string name="player_alternative_version_playing">A reproduzir uma versão alternativa de %1$s</string>
+    <string name="settings_live_format_attempt_player_default">0 s (predefinição do leitor)</string>
+    <string name="settings_live_format_attempt_seconds">%1$d s</string>
+    <string name="settings_live_format_attempt_decimal_seconds">%1$s s</string>
+    <string name="settings_live_initial_format">Formato inicial do direto</string>
+    <string name="settings_live_initial_format_desc">Ordem usada pelo leitor interno nos canais compatíveis. Aplica-se na próxima abertura.</string>
+    <string name="settings_live_ts_first">TS primeiro</string>
+    <string name="settings_live_hls_first">HLS primeiro</string>
+    <string name="settings_live_hls_strict">Apenas HLS</string>
+    <string name="settings_live_ts_first_desc">Até 2 tentativas em TS, seguidas de 3 em HLS. Tempo por tentativa: %1$s.</string>
+    <string name="settings_live_hls_first_desc">Até 3 tentativas em HLS, seguidas de 3 em TS. Um regresso rápido pode começar em TS. Tempo por tentativa: %1$s.</string>
+    <string name="settings_live_hls_strict_desc">Até 3 tentativas em HLS nos canais compatíveis. Tempo por tentativa: %1$s.</string>
+</resources>

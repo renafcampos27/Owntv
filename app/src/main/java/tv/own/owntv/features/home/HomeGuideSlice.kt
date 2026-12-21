@@ -519,6 +519,8 @@ private fun ChannelLogoBadge(
     // the neutral dark fill is left to ChannelLogoTile, which drops it behind a transparent logo.
     tv.own.owntv.ui.components.ChannelLogoTile(
         logoUrl = channel.displayLogoUrl,
+        playlistLogoUrl = channel.logoUrl,
+        sourceId = channel.sourceId,
         modifier = Modifier
             .size(46.dp)
             .clip(RoundedCornerShape(10.dp))
@@ -537,6 +539,8 @@ private fun ChannelLogo(
 ) {
     tv.own.owntv.ui.components.ChannelLogoTile(
         logoUrl = channel.displayLogoUrl,
+        playlistLogoUrl = channel.logoUrl,
+        sourceId = channel.sourceId,
         modifier = Modifier
             .size(size.dp)
             .clip(RoundedCornerShape(10.dp)),

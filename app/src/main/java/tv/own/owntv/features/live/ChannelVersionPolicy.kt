@@ -53,16 +53,24 @@ internal object ChannelVersionPolicy {
     fun grouped(rows: List<ChannelEntity>, settings: SectionCustomizations): List<ChannelEntity> =
         if (!settings.groupChannelVersions) rows else rows.filter { CustomizeKeys.channel(it) !in settings.hiddenItems }.groupBy { groupKey(it, settings) }.values.map { ordered(it, settings).first() }
 
-    /** An explicit version selection never wraps back to earlier entries in its priority order. */
-    fun alternativesAfter(selected: ChannelEntity, rows: List<ChannelEntity>, settings: SectionCustomizations): List<ChannelEntity> {
+    fun fallbackOrder(selected: ChannelEntity, rows: List<ChannelEntity>, settings: SectionCustomizations,
+        explicitVersion: Boolean): List<ChannelEntity> {
         val group = groupKey(selected, settings)
+        val candidates = (listOf(selected) + rows).filter {
+            it.sourceId == selected.sourceId && groupKey(it, settings) == group && CustomizeKeys.channel(it) !in settings.hiddenItems
+        }
+        if (!explicitVersion) {
+            val remaining = candidates.filter { it.id != selected.id }.distinctBy { it.id }
+            return if (settings.prioritizeChannelVersions) ordered(remaining, settings)
+            else remaining.sortedWith(ChannelAlternatives.defaultFallbackOrder)
+        }
+
+        // An explicitly selected version only falls forward, even with priority disabled.
         val ordering = if (settings.prioritizeChannelVersions) settings else
             settings.copy(prioritizeChannelVersions = true, channelVersionOrders = emptyMap())
-        val candidates = ordered((rows + selected).filter {
-            it.sourceId == selected.sourceId && groupKey(it, settings) == group
-        }.distinctBy(::versionKey), ordering)
-        val index = candidates.indexOfFirst { versionKey(it) == versionKey(selected) }
+        val priority = ordered(candidates.distinctBy(::versionKey), ordering)
+        val index = priority.indexOfFirst { versionKey(it) == versionKey(selected) }
         if (index < 0) return emptyList()
-        return candidates.drop(index + 1).filter { it.streamUrl != selected.streamUrl }.distinctBy { it.streamUrl }
+        return priority.drop(index + 1)
     }
 }

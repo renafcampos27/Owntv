@@ -5,13 +5,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import tv.own.owntv.core.database.entity.ChannelEntity
+import tv.own.owntv.core.settings.ChannelPlaybackOptions
 import tv.own.owntv.player.LiveStartupGrace
 import tv.own.owntv.player.LiveStartupProgress
 
 /** Only trailing transport/quality labels are removed. Country, number and programme stay intact. */
 internal object ChannelAlternatives {
     private val number = Regex("^\\s*\\d+\\.\\s*")
-    private val quality = Regex("\\s+\\(?(full\\s*hd|fhd|hd|sd|hq|low|hevc|hvec|h[. ]?26[45]|1080p|720p|4k|uhd)\\)?$", RegexOption.IGNORE_CASE)
+    private val quality = Regex("\\s+\\(?(full\\s*hd|fhd|hd|sd|hq|low|hevc|hvec|h[. ]?26[45]|1080p|720p|4k|uhd|backup)\\)?$", RegexOption.IGNORE_CASE)
     private val whitespace = Regex("\\s+")
     private val colonSpacing = Regex("\\s*:\\s*")
     fun key(name: String): String {
@@ -26,12 +27,7 @@ internal object ChannelAlternatives {
         }
     }
     fun searchTerm(name: String): String = key(name).substringAfter(':').substringBefore(' ')
-    fun ordered(original: ChannelEntity, candidates: List<ChannelEntity>): List<ChannelEntity> =
-        candidates.filter { it.sourceId == original.sourceId && key(it.name) == key(original.name) }
-            .sortedWith(compareBy<ChannelEntity> { rank(it.name) }.thenBy { it.sortOrder }.thenBy { it.id })
-            .let { listOf(original) + it }
-            .distinctBy { it.id }
-            .distinctBy { it.streamUrl }
+    val defaultFallbackOrder = compareBy<ChannelEntity> { rank(it.name) }.thenBy { it.sortOrder }.thenBy { it.id }
 
     private fun rank(name: String): Int {
         val suffix = quality.find(name)?.groupValues?.get(1)?.lowercase(Locale.ROOT)?.replace(" ", "")
@@ -44,6 +40,35 @@ internal object ChannelAlternatives {
             else -> 3
         }
     }
+}
+
+/** Compared only within the same playlist, which supplies the shared playback defaults. */
+internal data class ChannelFallbackPlayback(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val drm: String? = null,
+    val manifest: String? = null,
+    val directSource: String? = null,
+    val options: ChannelPlaybackOptions? = null,
+    val manualTs: Boolean = false,
+    val enginePin: Boolean? = null,
+    val audioDelayMs: Int? = null,
+    val zoomMode: String? = null,
+)
+
+internal suspend fun distinctChannelFallbacks(
+    failed: ChannelEntity,
+    candidates: List<ChannelEntity>,
+    playbackKeys: suspend (List<ChannelEntity>) -> Map<Long, ChannelFallbackPlayback>,
+): List<ChannelEntity> {
+    val byUrl = (listOf(failed) + candidates).groupBy { it.streamUrl }
+    val repeated = byUrl.values.filter { it.size > 1 }.flatten()
+    if (repeated.isEmpty()) return candidates
+
+    val keys = playbackKeys(repeated)
+    val seen = mutableSetOf<ChannelFallbackPlayback>()
+    keys[failed.id]?.let(seen::add)
+    return candidates.filter { candidate -> keys[candidate.id]?.let(seen::add) ?: true }
 }
 
 /** Each attempt owns its timeout. Cancellation propagates, so a remote action always wins. */
@@ -61,6 +86,9 @@ internal suspend fun <T> tryChannelAlternatives(
     isWaitingForHandover: (() -> Boolean)? = null,
     playbackRequested: (() -> Boolean)? = null,
     awaitPlaybackRequest: (suspend () -> Unit)? = null,
+    initialUsesEngineDeadline: Boolean = false,
+    skipInitial: Boolean = false,
+    usesEngineDeadline: suspend (T) -> Boolean = { false },
 ): Boolean {
     suspend fun tryOne(item: T): Boolean {
         val result = if (isBackingOff != null || backoffRemainingMs != null || startupProgress != null || isWaitingForHandover != null || playbackRequested != null) {
@@ -71,14 +99,22 @@ internal suspend fun <T> tryChannelAlternatives(
         if (!result) failed()
         return result
     }
-    if (tryOne(initial)) return true
+    if (!skipInitial) {
+        if (initialUsesEngineDeadline) {
+            if (attempt(initial)) return true
+            failed()
+        } else if (tryOne(initial)) return true
+    }
     for (item in alternatives()) {
         if (isBackingOff?.invoke() == true || shouldSkipAlternative?.invoke(item) == true) {
             // A06: Do not tune alternatives from the refusing host during mandatory server backoff window
             continue
         }
         switching(item)
-        if (tryOne(item)) return true
+        if (usesEngineDeadline(item)) {
+            if (attempt(item)) return true
+            failed()
+        } else if (tryOne(item)) return true
     }
     return false
 }

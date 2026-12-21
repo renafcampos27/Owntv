@@ -7,6 +7,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import tv.own.owntv.core.backup.BackupContainer
+import tv.own.owntv.core.backup.BackupManager
 
 class AutomaticBackupPolicyTest {
     @get:Rule val folder = TemporaryFolder()
@@ -63,9 +65,76 @@ class AutomaticBackupPolicyTest {
         val manual = File(root, "owntv-backup.own").apply { writeText("manual") }
         val unrelated = File(root, "owntv-auto-important.own").apply { writeText("user file") }
         val staging = File(root, ".owntv-auto-staging").apply { mkdir() }
-        AutomaticBackupFiles.rotate(root)
+        AutomaticBackupFiles.rotateAfterPublish(copies.last())
         assertFalse(copies[0].exists()); assertFalse(copies[1].exists())
         assertTrue(copies.drop(2).all(File::exists))
         assertTrue(manual.exists()); assertTrue(unrelated.exists()); assertTrue(staging.exists())
+    }
+
+    @Test fun rotationKeepsThePublishedBackupAfterTheClockMovesBackwards() {
+        val root = folder.newFolder()
+        val previous = (2L..4L).map { time ->
+            File(root, "owntv-auto-$time-${UUID.randomUUID()}.own").apply { writeText("previous") }
+        }
+        val published = File(root, "owntv-auto-1-${UUID.randomUUID()}.own").apply { writeText("published") }
+        val recovered = File(root, "owntv-recovered-${UUID.randomUUID()}.own").apply { writeText("recovered") }
+
+        AutomaticBackupFiles.rotateAfterPublish(published)
+
+        assertTrue("The path just reported by the worker must still exist", published.isFile)
+        assertEquals("published", published.readText())
+        assertFalse(previous.first().exists())
+        assertTrue(previous.drop(1).all(File::isFile))
+        assertEquals("recovered", recovered.readText())
+    }
+
+    @Test fun rotationDoesNotPruneWhenThePublishedFileIsMissing() {
+        val root = folder.newFolder()
+        val previous = (1L..4L).map { time ->
+            File(root, "owntv-auto-$time-${UUID.randomUUID()}.own").apply { writeText("previous") }
+        }
+        val missing = File(root, "owntv-auto-5-${UUID.randomUUID()}.own")
+
+        AutomaticBackupFiles.rotateAfterPublish(missing)
+
+        assertTrue(previous.all(File::isFile))
+    }
+
+    @Test fun recoveryPublishesCompletedStageAndPreservesPartialAndUnownedFiles() {
+        val root = folder.newFolder("recovery")
+        val id = UUID.randomUUID()
+        val stage = File(root, ".owntv-auto-$id").apply { mkdir() }
+        val backup = File(stage, BackupManager.BACKUP_FILENAME)
+        BackupContainer.packToFile(BackupContainer.Payload("{}", wallpaper = null), "fixture-password", backup)
+        val expectedBytes = backup.readBytes()
+        val partialStage = File(root, ".owntv-auto-${UUID.randomUUID()}").apply { mkdir() }
+        val partial = File(partialStage, "${BackupManager.BACKUP_FILENAME}.tmp").apply { writeText("partial") }
+        val emptyStage = File(root, ".owntv-auto-${UUID.randomUUID()}").apply { mkdir() }
+        val unowned = File(root, ".owntv-auto-not-our-stage").apply { mkdir() }
+        val published = File(root, "owntv-auto-1-${UUID.randomUUID()}.own").apply { writeText("published") }
+
+        AutomaticBackupFiles.recoverInterrupted(root)
+        AutomaticBackupFiles.rotateAfterPublish(published)
+
+        assertArrayEquals(expectedBytes, File(root, "owntv-recovered-$id.own").readBytes())
+        assertFalse(stage.exists())
+        assertFalse(emptyStage.exists())
+        assertEquals("partial", partial.readText())
+        assertTrue(unowned.exists())
+    }
+
+    @Test fun recoveryNeverOverwritesAnExistingBackup() {
+        val root = folder.newFolder("collision")
+        val id = UUID.randomUUID()
+        val stage = File(root, ".owntv-auto-$id").apply { mkdir() }
+        val backup = File(stage, BackupManager.BACKUP_FILENAME)
+        BackupContainer.packToFile(BackupContainer.Payload("{}", wallpaper = null), "fixture-password", backup)
+        val expectedBytes = backup.readBytes()
+        val recovered = File(root, "owntv-recovered-$id.own").apply { writeText("existing backup") }
+
+        AutomaticBackupFiles.recoverInterrupted(root)
+
+        assertEquals("existing backup", recovered.readText())
+        assertArrayEquals(expectedBytes, backup.readBytes())
     }
 }

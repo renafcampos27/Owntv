@@ -1,11 +1,16 @@
-@file:OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package tv.own.owntv.features.search
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import tv.own.owntv.core.content.SearchIntent
 import tv.own.owntv.core.content.SearchResults
 import tv.own.owntv.core.database.dao.ChannelSearchResult
 import tv.own.owntv.core.database.entity.ChannelEntity
@@ -103,13 +108,13 @@ class SearchReactivePipelineTest {
         val emissions = mutableListOf<SearchResults>()
         val job = launch { pipeline.collect { emissions += it } }
 
-        awaitCondition { executedProfiles.size == 1 }
+        awaitCondition { emissions.lastOrNull()?.channels?.firstOrNull()?.channel?.id == 10L }
         assertEquals(listOf(1L), executedProfiles)
         assertEquals("RTP 1 (Profile 1)", emissions.last().channels.first().channel.name)
 
         // Change profile while query stays "RTP"
         ctx.value = ActiveProfileSources(2L, listOf(dummySource(1, "Main")))
-        awaitCondition { executedProfiles.size == 2 }
+        awaitCondition { emissions.lastOrNull()?.channels?.firstOrNull()?.channel?.id == 20L }
 
         assertEquals(listOf(1L, 2L), executedProfiles)
         assertEquals("RTP 1 (Profile 2)", emissions.last().channels.first().channel.name)
@@ -133,12 +138,12 @@ class SearchReactivePipelineTest {
         val emissions = mutableListOf<SearchResults>()
         val job = launch { pipeline.collect { emissions += it } }
 
-        awaitCondition { executedSources.size == 1 }
+        awaitCondition { emissions.lastOrNull()?.channels?.firstOrNull()?.channel?.id == 1L }
         assertEquals(listOf(listOf(1L)), executedSources)
 
         // Switch active source/playlist
         ctx.value = ActiveProfileSources(1L, listOf(source2))
-        awaitCondition { executedSources.size == 2 }
+        awaitCondition { emissions.lastOrNull()?.channels?.firstOrNull()?.channel?.id == 2L }
 
         assertEquals(listOf(listOf(1L), listOf(2L)), executedSources)
         assertEquals(2L, emissions.last().channels.first().channel.id)
@@ -151,9 +156,11 @@ class SearchReactivePipelineTest {
         val query = MutableStateFlow("Eurosport")
         val ctx = MutableStateFlow(ActiveProfileSources(1L, listOf(dummySource(1, "Main"))))
         val completedSearches = mutableListOf<Long>()
+        val firstStarted = CompletableDeferred<Unit>()
 
         val pipeline = buildTestPipeline(query, ctx) { pid, _, _ ->
             if (pid == 1L) {
+                firstStarted.complete(Unit)
                 delay(200) // slow search for profile 1
             } else {
                 delay(10) // fast search for profile 2
@@ -164,7 +171,7 @@ class SearchReactivePipelineTest {
 
         val emissions = mutableListOf<SearchResults>()
         val job = launch { pipeline.collect { emissions += it } }
-        delay(50) // profile 1 search started, still in progress
+        withTimeout(2_000) { firstStarted.await() }
 
         // Quick profile switch to profile 2 before profile 1 finishes
         ctx.value = ActiveProfileSources(2L, listOf(dummySource(1, "Main")))
@@ -236,37 +243,71 @@ class SearchReactivePipelineTest {
         assertEquals(listOf(1L, 2L), stripped.liveSourceIds)
     }
 
+    @Test
+    fun `changing the text clears old rows before the debounce and queries only the latest text`() = runTest {
+        val query = MutableStateFlow("SIC")
+        val context = MutableStateFlow(ActiveProfileSources(1L, listOf(dummySource(1, "Main"))))
+        val calls = mutableListOf<String>()
+        val pipeline = searchResultBatches(query, MutableStateFlow(null), context) { input, _ ->
+            val text = (input as SearchInput.Text).query
+            calls += text
+            SearchResults(channels = listOf(dummyChannel(1, text)))
+        }
+        var visible: SearchResultBatch? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { pipeline.collect { visible = it } }
+        runCurrent()
+        advanceTimeBy(300)
+        runCurrent()
+        val old = checkNotNull(visible)
+        assertEquals(SearchInput.Text("SIC"), old.input)
+
+        query.value = "RT"
+        assertFalse(old.matches(searchInput(query.value, null), context.value))
+        runCurrent()
+        assertNull(visible)
+        advanceTimeBy(100)
+        query.value = " RTP "
+        runCurrent()
+        advanceTimeBy(299)
+        runCurrent()
+        assertEquals(listOf("SIC"), calls)
+        assertNull(visible)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("SIC", "RTP"), calls)
+        assertEquals(SearchInput.Text("RTP"), visible?.input)
+    }
+
+    @Test
+    fun `a cached curated batch cannot show after a profile or intent change`() = runTest {
+        val query = MutableStateFlow("")
+        val intent = MutableStateFlow<SearchIntent?>(SearchIntent.CHANNELS)
+        val context = MutableStateFlow(ActiveProfileSources(1L, listOf(dummySource(1, "Main"))))
+        val allowSecond = CompletableDeferred<Unit>()
+        val pipeline = searchResultBatches(query, intent, context) { _, owner ->
+            if (owner.profileId == 2L) allowSecond.await()
+            SearchResults(channels = listOf(dummyChannel(owner.profileId, "Channel")))
+        }
+        var visible: SearchResultBatch? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { pipeline.collect { visible = it } }
+        runCurrent()
+        val old = checkNotNull(visible)
+        assertFalse(old.matches(searchInput("", SearchIntent.UNWATCHED), context.value))
+
+        context.value = context.value.copy(profileId = 2L)
+        assertFalse(old.matches(searchInput(query.value, intent.value), context.value))
+        runCurrent()
+        assertNull(visible)
+        allowSecond.complete(Unit)
+        runCurrent()
+        assertEquals(2L, visible?.results?.channels?.single()?.channel?.id)
+    }
+
     private fun buildTestPipeline(
         query: MutableStateFlow<String>,
         ctx: MutableStateFlow<ActiveProfileSources>,
         searchReader: suspend (profileId: Long, sources: ActiveProfileSources, query: String) -> SearchResults,
-    ): Flow<SearchResults> {
-        var lastSearchedContext: ActiveProfileSources? = null
-        val debouncedQuery = query
-            .map { it.trim() }
-            .distinctUntilChanged()
-            .debounce { q -> if (q.length < 2) 0L else 300L }
-            .distinctUntilChanged()
-
-        return combine(debouncedQuery, ctx) { q, context ->
-            q to context
-        }
-            .distinctUntilChanged()
-            .flatMapLatest { (q, context) ->
-                if (q.length < 2 || context.profileId < 0L) {
-                    flowOf(SearchResults())
-                } else {
-                    flow {
-                        if (lastSearchedContext != null && lastSearchedContext != context) {
-                            emit(SearchResults())
-                        }
-                        val searchResults = searchReader(context.profileId, context, q)
-                        if (currentCoroutineContext().isActive && ctx.value == context) {
-                            lastSearchedContext = context
-                            emit(searchResults)
-                        }
-                    }
-                }
-            }
-    }
+    ): Flow<SearchResults> = searchResultBatches(query, MutableStateFlow(null), ctx) { input, context ->
+        searchReader(context.profileId, context, (input as SearchInput.Text).query)
+    }.map { it?.results ?: SearchResults() }
 }

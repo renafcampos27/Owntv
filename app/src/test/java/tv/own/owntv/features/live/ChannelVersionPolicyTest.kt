@@ -1,5 +1,6 @@
 package tv.own.owntv.features.live
 
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,25 +12,80 @@ class ChannelVersionPolicyTest {
         sourceId = source, remoteId = id.toString(), name = name, streamUrl = "https://example.invalid/$id")
     private val automatic = SectionCustomizations(prioritizeChannelVersions = true, groupChannelVersions = true)
 
+    @Test fun automaticHdCanReachFullHdAfterFormatExhaustionButExplicitHdCannot() = kotlinx.coroutines.test.runTest {
+        val hd = row(1, "SIC HD")
+        val full = row(2, "SIC Full HD")
+        val policy = automatic.copy(prioritizeChannelVersions = false)
+        for (explicit in listOf(false, true)) {
+            val attempts = mutableListOf<Long>()
+            val opened = tryChannelAlternatives(
+                initial = hd,
+                alternatives = { ChannelVersionPolicy.fallbackOrder(hd, listOf(hd, full), policy, explicit) },
+                timeoutMs = 1,
+                initialUsesEngineDeadline = true,
+                usesEngineDeadline = { true },
+                attempt = {
+                    attempts += it.id
+                    kotlinx.coroutines.delay(25_000)
+                    it == full
+                },
+                failed = {}, switching = {},
+            )
+            assertEquals(!explicit, opened)
+            assertEquals(if (explicit) listOf(1L) else listOf(1L, 2L), attempts)
+        }
+    }
+
     @Test fun explicitHevcOnlyFallsForwardAndHqFollowsHd() {
         val rows = listOf(row(1, "SIC Low"), row(2, "SIC"), row(3, "SIC HQ"),
             row(4, "SIC HD"), row(5, "SIC HEVC"), row(6, "SIC Full HD"))
-        assertEquals(listOf(4L, 3L, 2L, 1L), ChannelVersionPolicy.alternativesAfter(rows[4], rows, automatic).map { it.id })
-        assertTrue(ChannelVersionPolicy.alternativesAfter(rows[0], rows, automatic).isEmpty())
-        assertEquals(listOf(3L, 2L, 1L), ChannelVersionPolicy.alternativesAfter(rows[3], rows,
-            automatic.copy(prioritizeChannelVersions = false)).map { it.id })
+        assertEquals(listOf(4L, 3L, 2L, 1L), ChannelVersionPolicy.fallbackOrder(rows[4], rows, automatic, explicitVersion = true).map { it.id })
+        assertTrue(ChannelVersionPolicy.fallbackOrder(rows[0], rows, automatic, explicitVersion = true).isEmpty())
+        assertEquals(listOf(3L, 2L, 1L), ChannelVersionPolicy.fallbackOrder(rows[3], rows,
+            automatic.copy(prioritizeChannelVersions = false), explicitVersion = true).map { it.id })
     }
 
-    @Test fun explicitSelectionRespectsManualOrderAndExcludesHiddenForeignAndDuplicateStreams() {
+    @Test fun explicitSelectionRespectsManualOrderAndExcludesHiddenForeignAndDuplicateStreams() = runBlocking {
         val selected = row(1, "SIC HEVC")
         val hd = row(2, "SIC HD")
         val low = row(3, "SIC Low")
         val settings = automatic.copy(channelVersionOrders = mapOf(ChannelVersionPolicy.groupKey(selected) to "[\"3\",\"1\",\"2\"]"))
         val rows = listOf(selected, hd, low, row(4, "SIC" ).copy(streamUrl = selected.streamUrl),
             row(5, "SIC Low", 2), row(6, "RTP 1 Low"))
-        assertEquals(listOf(hd), ChannelVersionPolicy.alternativesAfter(selected, rows, settings))
-        assertTrue(ChannelVersionPolicy.alternativesAfter(selected, rows,
-            settings.copy(hiddenItems = mapOf("1:2" to hd.name))).isEmpty())
+        suspend fun fallbacks(policy: SectionCustomizations): List<ChannelEntity> {
+            val ordered = ChannelVersionPolicy.fallbackOrder(selected, rows, policy, explicitVersion = true)
+            return distinctChannelFallbacks(selected, ordered) { repeats ->
+                repeats.associate { it.id to ChannelFallbackPlayback(it.streamUrl) }
+            }
+        }
+        assertEquals(listOf(hd), fallbacks(settings))
+        assertTrue(fallbacks(settings.copy(hiddenItems = mapOf("1:2" to hd.name))).isEmpty())
+    }
+
+    @Test fun nonExplicitFallbackKeepsLegacyOrderWithAnUnrelatedManualAssociation() {
+        val selected = row(1, "SIC Full HD")
+        val hd = row(2, "SIC HD")
+        val hevc = row(3, "SIC HEVC")
+        val low = row(4, "SIC Low")
+        val rows = listOf(low, hd, hevc, selected)
+        val withoutPriority = automatic.copy(prioritizeChannelVersions = false)
+        val unrelatedAssociation = withoutPriority.copy(channelVersionGroups = mapOf("1:99" to "1:rtp 1"))
+        for (settings in listOf(withoutPriority, unrelatedAssociation)) {
+            assertEquals(listOf(hd, hevc, low), ChannelVersionPolicy.fallbackOrder(selected, rows, settings, explicitVersion = false))
+        }
+    }
+
+    @Test fun nonExplicitFallbackIncludesAliasesInTheSelectedGroupAndAppliesItsManualOrder() {
+        val selected = row(1, "SIC Full HD")
+        val hd = row(2, "SIC HD")
+        val alias = row(3, "Entertainment Low")
+        val group = ChannelVersionPolicy.groupKey(selected)
+        val settings = automatic.copy(channelVersionGroups = mapOf("1:3" to group),
+            channelVersionOrders = mapOf(group to "[\"3\",\"2\"]"))
+        val rows = listOf(selected, hd, alias, row(4, "SIC HEVC", 2))
+        assertEquals(listOf(alias, hd), ChannelVersionPolicy.fallbackOrder(selected, rows, settings, explicitVersion = false))
+        assertEquals(listOf(hd), ChannelVersionPolicy.fallbackOrder(selected, rows,
+            settings.copy(hiddenItems = mapOf("1:3" to alias.name)), explicitVersion = false))
     }
 
     @Test fun hiddenVersionsLeaveBothPriorityAndGroupedRowsButKeepTheirSavedPosition() {

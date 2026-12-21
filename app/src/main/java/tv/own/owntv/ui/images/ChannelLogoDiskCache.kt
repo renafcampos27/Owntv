@@ -15,13 +15,22 @@ internal class ChannelLogoDiskCache(val root: File, private val maxBytes: Long =
         const val MAX_THUMBNAIL_BYTES = 192 * 1024
         const val FAILURE_BACKOFF_MS = 10 * 60_000L
         const val POLICY_VERSION = 1
+        const val MAX_TRANSIENT_ATTEMPTS = 3
+        private const val MAX_DENIED_AGENTS = 8
+        private val revisionPattern = Regex("[a-f0-9]{64}")
         fun key(url: String): String = digest(url.toByteArray(Charsets.UTF_8))
         private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it) }
+            .toHexString()
     }
     data class Record(val asset: LogoAsset?, val generation: Long, val attemptedGeneration: Long,
         val attemptedAt: Long, val etag: String?, val modified: String?, val retryAfterUntil: Long = 0,
-        val policyVersion: Int = 0) {
+        val policyVersion: Int = 0,
+        val attemptedAppVersion: Int = 0,
+        val transientAttempts: Int = 0,
+        val thumbnailMissing: Boolean = false,
+        val quotaEvicted: Boolean = false,
+        val deniedAgents: Set<String> = emptySet(),
+    ) {
         fun needsRefresh(generation: Long, now: Long): Boolean {
             if (now < retryAfterUntil) return false
             if (asset != null && this.generation >= generation) return false
@@ -36,19 +45,31 @@ internal class ChannelLogoDiskCache(val root: File, private val maxBytes: Long =
     @Synchronized fun read(key: String): Record {
         val properties = Properties()
         runCatching { File(root, "$key.properties").inputStream().use(properties::load) }
-        val revision = properties.getProperty("revision")?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val retryAfterUntil = properties.getProperty("retryAfterUntil")?.toLongOrNull() ?: 0
+        val storedRevision = properties.getProperty("revision")
+        val revision = storedRevision?.takeIf(revisionPattern::matches)
         val format = properties.getProperty("format")?.takeIf { it in setOf("webp", "png") } ?: "webp"
         val file = revision?.let { File(root, "$key-$it.$format") }?.takeIf { it.isFile && it.length() in 1..MAX_THUMBNAIL_BYTES }
         return Record(file?.let { LogoAsset(it, revision) }, properties.getProperty("generation")?.toLongOrNull() ?: -1,
             properties.getProperty("attemptedGeneration")?.toLongOrNull() ?: -1,
             properties.getProperty("attemptedAt")?.toLongOrNull() ?: 0,
             properties.getProperty("etag"), properties.getProperty("modified"),
-            properties.getProperty("retryAfterUntil")?.toLongOrNull() ?: 0,
-            properties.getProperty("policyVersion")?.toIntOrNull() ?: 0)
+            retryAfterUntil,
+            properties.getProperty("policyVersion")?.toIntOrNull() ?: 0,
+            properties.getProperty("attemptedAppVersion")?.toIntOrNull() ?: 0,
+            properties.getProperty("transientAttempts")?.toIntOrNull()
+                ?: if (retryAfterUntil > 0) 1 else 0,
+            thumbnailMissing = revision != null && file == null,
+            quotaEvicted = storedRevision == "quota-evicted",
+            deniedAgents = properties.getProperty("deniedAgents")?.split(',')
+                ?.filter(revisionPattern::matches)?.takeLast(MAX_DENIED_AGENTS)?.toSet().orEmpty(),
+        )
     }
 
     /** Immutable content files + atomic metadata switch: failed refreshes cannot replace a valid logo. */
-    @Synchronized fun save(key: String, bytes: ByteArray, generation: Long, now: Long, etag: String?, modified: String?): LogoAsset {
+    @Synchronized fun save(key: String, bytes: ByteArray, generation: Long, now: Long, etag: String?, modified: String?,
+        appVersion: Int = 0,
+    ): LogoAsset {
         require(bytes.size in 12..MAX_THUMBNAIL_BYTES)
         require(bytes.size <= maxBytes)
         val format = when {
@@ -59,27 +80,55 @@ internal class ChannelLogoDiskCache(val root: File, private val maxBytes: Long =
         }
         val revision = digest(bytes)
         val file = File(root, "$key-$revision.$format")
-        if (!file.isFile) {
+        val previous = read(key).asset?.file
+        if (!file.isFile || file.length() != bytes.size.toLong() ||
+            (previous != file && !file.readBytes().contentEquals(bytes))) {
             val total = imageBytes ?: root.listFiles().orEmpty().filter(::isImage).sumOf { it.length() }
+            val previousSize = if (file.isFile) file.length() else 0L
             atomic(file) { it.write(bytes) }
-            imageBytes = total + bytes.size
+            imageBytes = total - previousSize + bytes.size
         }
-        metadata(key, revision, generation, generation, now, etag, modified, format = format)
+        metadata(key, revision, generation, generation, now, etag, modified, format = format,
+            appVersion = appVersion)
+        // Retain immutable revisions normally. Under pressure, reclaim the one we just replaced first.
+        if ((imageBytes ?: 0) > maxBytes && previous != null && previous != file) evict(previous)
         if ((imageBytes ?: 0) > maxBytes) {
-            root.listFiles().orEmpty().filter { isImage(it) && it != file }.sortedBy { it.lastModified() }.forEach {
-                if (imageBytes!! > maxBytes) { val size = it.length(); if (it.delete()) imageBytes = imageBytes!! - size }
+            for (candidate in root.listFiles().orEmpty().filter { isImage(it) && it != file }.sortedBy { it.lastModified() }) {
+                if (imageBytes!! <= maxBytes) break
+                evict(candidate)
             }
         }
         return LogoAsset(file, revision)
     }
 
-    @Synchronized fun checked(key: String, record: Record, generation: Long, now: Long, success: Boolean,
-        etag: String? = record.etag, modified: String? = record.modified, retryAfterUntil: Long = 0) {
-        metadata(key, record.asset?.revision, if (success) generation else record.generation, generation, now, etag, modified,
-            retryAfterUntil, record.asset?.file?.extension ?: "webp")
+    private fun evict(file: File) {
+        val key = file.name.take(64)
+        val record = read(key)
+        val size = file.length()
+        if (file.delete()) {
+            imageBytes = imageBytes!! - size
+            if (record.asset?.file == file) rememberQuotaEviction(key, record)
+        }
     }
 
-    private fun metadata(key: String, revision: String?, generation: Long, attempted: Long, now: Long, etag: String?, modified: String?, retryAfterUntil: Long = 0, format: String = "webp") {
+    private fun rememberQuotaEviction(key: String, record: Record) {
+        // Keep the catalogue generation so the background repair does not refill a full cache.
+        metadata(key, "quota-evicted", record.generation, record.attemptedGeneration, record.attemptedAt,
+            null, null, record.retryAfterUntil, appVersion = record.attemptedAppVersion)
+    }
+
+    @Synchronized fun checked(key: String, record: Record, generation: Long, now: Long, success: Boolean,
+        etag: String? = record.etag, modified: String? = record.modified, retryAfterUntil: Long = 0,
+        appVersion: Int = 0, transientAttempts: Int = 0, deniedAgents: Set<String> = emptySet(),
+    ) {
+        metadata(key, record.asset?.revision, if (success) generation else record.generation, generation, now, etag, modified,
+            retryAfterUntil, record.asset?.file?.extension ?: "webp", appVersion, transientAttempts, deniedAgents)
+    }
+
+    private fun metadata(key: String, revision: String?, generation: Long, attempted: Long, now: Long,
+        etag: String?, modified: String?, retryAfterUntil: Long = 0, format: String = "webp",
+        appVersion: Int = 0, transientAttempts: Int = 0, deniedAgents: Set<String> = emptySet(),
+    ) {
         val data = Properties().apply {
             revision?.let { setProperty("revision", it) }
             setProperty("generation", generation.toString()); setProperty("attemptedGeneration", attempted.toString())
@@ -87,6 +136,11 @@ internal class ChannelLogoDiskCache(val root: File, private val maxBytes: Long =
             setProperty("retryAfterUntil", retryAfterUntil.toString())
             setProperty("policyVersion", POLICY_VERSION.toString())
             setProperty("format", format)
+            setProperty("attemptedAppVersion", appVersion.toString())
+            setProperty("transientAttempts", transientAttempts.toString())
+            if (deniedAgents.isNotEmpty()) {
+                setProperty("deniedAgents", deniedAgents.toList().takeLast(MAX_DENIED_AGENTS).joinToString(","))
+            }
             etag?.let { setProperty("etag", it) }; modified?.let { setProperty("modified", it) }
         }
         atomic(File(root, "$key.properties")) { data.store(it, null) }
@@ -108,25 +162,51 @@ internal class ChannelLogoDiskCache(val root: File, private val maxBytes: Long =
 
     private fun isImage(file: File): Boolean = file.extension == "webp" || file.extension == "png"
 
+    private fun isMetadata(file: File): Boolean = file.extension == "properties"
+
+    /** Only entries present at the start of the catalogue walk can be classified as inactive. */
+    @Synchronized fun pruneCandidates(): MutableSet<String> =
+        root.listFiles().orEmpty().filter(::isMetadata).mapTo(mutableSetOf()) { it.nameWithoutExtension }
+
     /** Inactive/orphaned logos go first. A fixed disk ceiling still applies to unusually large lists. */
-    @Synchronized fun prune(active: Set<String>): Set<String> {
+    @Synchronized fun pruneInactive(inactive: Set<String>): Set<String> {
         val removed = mutableSetOf<String>()
         val files = root.listFiles().orEmpty()
-        val referenced = files.filter { it.extension == "properties" }.associate { it.nameWithoutExtension to read(it.nameWithoutExtension).asset?.file?.name }
-        val images = files.filter(::isImage)
-        var total = images.sumOf { it.length() }
-        images.sortedWith(compareBy<File> { it.name != referenced[it.name.take(64)] || it.name.take(64) !in active }
-            .reversed().thenBy { it.lastModified() }).forEach { file ->
-            val key = file.name.take(64)
-            val orphan = file.name != referenced[key]
-            if (orphan || total > maxBytes) {
+        val metadataFiles = files.filter(::isMetadata)
+        val referenced = metadataFiles.associate { it.nameWithoutExtension to read(it.nameWithoutExtension).asset?.file?.name }
+        var total = 0L
+        val remaining = files.filter { file ->
+            if (!isImage(file)) return@filter false
+            val referencedImage = file.name == referenced[file.name.take(64)]
+            if (!referencedImage && file.delete()) return@filter false
+            total += file.length()
+            true
+        }
+        if (total > maxBytes) {
+            val ordered = remaining.map { it to it.lastModified() }.sortedWith(
+                compareByDescending<Pair<File, Long>> { (file, _) ->
+                    val key = file.name.take(64)
+                    file.name != referenced[key] || key in inactive
+                }.thenBy { it.second },
+            )
+            for ((file, _) in ordered) {
+                if (total <= maxBytes) break
+                val key = file.name.take(64)
+                val record = if (file.name == referenced[key]) read(key) else null
                 val size = file.length()
-                if (file.delete()) { total -= size; if (!orphan) removed.add(key) }
+                if (file.delete()) {
+                    total -= size
+                    if (record != null) {
+                        rememberQuotaEviction(key, record)
+                        removed.add(key)
+                    }
+                }
             }
         }
-        files.filter { it.extension == "properties" && it.nameWithoutExtension !in active && read(it.nameWithoutExtension).asset == null }.forEach { it.delete() }
+        metadataFiles.filter { it.nameWithoutExtension in inactive && referenced[it.nameWithoutExtension] == null }.forEach { it.delete() }
         // Stale staging files only; a live writer never loses its temporary file.
-        files.filter { it.extension == "part" && System.currentTimeMillis() - it.lastModified() > 60 * 60_000L }.forEach { it.delete() }
+        val cutoff = System.currentTimeMillis() - 60 * 60_000L
+        files.filter { it.extension == "part" && it.lastModified() < cutoff }.forEach { it.delete() }
         imageBytes = total
         return removed
     }

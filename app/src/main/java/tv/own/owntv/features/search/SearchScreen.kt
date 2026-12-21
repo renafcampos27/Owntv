@@ -99,8 +99,8 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
-    val results by vm.results.collectAsStateWithLifecycle()
-    val curated by vm.curatedResults.collectAsStateWithLifecycle()
+    val batch by vm.results.collectAsStateWithLifecycle()
+    val context by vm.searchContext.collectAsStateWithLifecycle()
     val intent by vm.intent.collectAsStateWithLifecycle()
     val recent by vm.recentSearches.collectAsStateWithLifecycle()
     val favoriteIds by vm.favoriteChannelIds.collectAsStateWithLifecycle()
@@ -117,8 +117,9 @@ fun SearchScreen(
         else runCatching { searchFocus.requestFocus() }
     }
 
-    val searching = query.trim().length >= 2
-    val shown = if (searching) results else curated
+    val input = searchInput(query, intent)
+    val searching = input is SearchInput.Text
+    val visible = batch?.takeIf { it.matches(input, context) }
 
     Column(
         modifier = modifier
@@ -138,22 +139,24 @@ fun SearchScreen(
         Spacer(Modifier.height(20.dp))
 
         when {
-            !searching && intent == null ->
+            input == null && query.isNotBlank() ->
+                CenterHint(stringResource(CoreR.string.search_minimum_query))
+            input == null ->
                 LauncherEmptyState(
                     recent = recent,
                     onRecent = { vm.setQuery(it) },
                     onClearRecent = { vm.clearRecentSearches() },
                     onIntent = { vm.setIntent(it) },
                 )
-            searching && query.trim().length < 2 ->
-                CenterHint(stringResource(CoreR.string.search_minimum_query))
-            shown.isEmpty ->
+            visible == null ->
+                CenterHint(stringResource(CoreR.string.settings_loading))
+            visible.results.isEmpty ->
                 CenterHint(
                     if (searching) stringResource(CoreR.string.search_no_results, query.trim())
                     else stringResource(CoreR.string.search_nothing_in_list, intent?.displayLabel() ?: stringResource(CoreR.string.search_title)),
                 )
             else -> ResultsWithDetail(
-                results = shown,
+                results = visible.results,
                 favoriteIds = favoriteIds,
                 heading = if (searching) null else intent?.displayLabel(),
                 // When a curated intent is chosen its chip disappears, so pull focus onto the first
@@ -163,12 +166,24 @@ fun SearchScreen(
                 onPlayChannel = { ch ->
                     // History + "recent search" bookkeeping stays here; playback goes to the one shared
                     // live path so a channel behaves the same however it was found.
-                    vm.noteChannelPlayed(ch)
-                    onPlayChannel(ch)
+                    if (vm.isCurrent(visible)) {
+                        vm.noteChannelPlayed(ch)
+                        onPlayChannel(ch)
+                    }
                 },
-                onToggleFavorite = { vm.toggleFavoriteChannel(it) },
-                onPlayMovie = { vm.playMovie(it); if (!vm.externalPlayerOn.value) onFullscreen() },
-                onOpenSeries = { vm.rememberCurrentQuery(); onOpenSeries(it) },
+                onToggleFavorite = { if (vm.isCurrent(visible)) vm.toggleFavoriteChannel(it) },
+                onPlayMovie = { movie ->
+                    if (vm.isCurrent(visible)) {
+                        vm.playMovie(movie)
+                        if (!vm.externalPlayerOn.value) onFullscreen()
+                    }
+                },
+                onOpenSeries = { series ->
+                    if (vm.isCurrent(visible)) {
+                        vm.rememberCurrentQuery()
+                        onOpenSeries(series)
+                    }
+                },
             )
         }
     }
@@ -260,6 +275,8 @@ private fun ResultsWithDetail(
                     is SearchItem.ChannelItem -> item(key = "c${item.row.channel.id}") {
                         ResultRow(
                             thumbUrl = item.row.channel.displayLogoUrl,
+                            playlistLogoUrl = item.row.channel.logoUrl,
+                            sourceId = item.row.channel.sourceId,
                             fallbackIcon = OwnTVIcon.LIVE_TV,
                             title = item.row.channel.name,
                             subtitle = channelDetail(item.row),
@@ -360,7 +377,8 @@ private fun DetailPane(
             contentAlignment = Alignment.Center,
         ) {
             if (!posterUrl.isNullOrBlank()) {
-                if (item is SearchItem.ChannelItem) ChannelLogoImage(model = posterUrl, modifier = Modifier.fillMaxSize())
+                if (item is SearchItem.ChannelItem) ChannelLogoImage(model = posterUrl, modifier = Modifier.fillMaxSize(),
+                    playlistLogoUrl = item.row.channel.logoUrl, sourceId = item.row.channel.sourceId)
                 else AsyncImage(model = posterUrl, contentDescription = null, modifier = Modifier.fillMaxSize())
             } else {
                 OwnTVIcon(icon, tint = colors.onSurfaceVariant, modifier = Modifier.size(48.dp))
@@ -413,6 +431,8 @@ private fun ResultRow(
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    playlistLogoUrl: String? = null,
+    sourceId: Long? = null,
 ) {
     val colors = OwnTVTheme.colors
     FocusableSurface(
@@ -436,7 +456,8 @@ private fun ResultRow(
                 contentAlignment = Alignment.Center,
             ) {
                 if (!thumbUrl.isNullOrBlank()) {
-                    if (fallbackIcon == OwnTVIcon.LIVE_TV) ChannelLogoImage(model = thumbUrl, modifier = Modifier.fillMaxSize())
+                    if (fallbackIcon == OwnTVIcon.LIVE_TV) ChannelLogoImage(model = thumbUrl, modifier = Modifier.fillMaxSize(),
+                        playlistLogoUrl = playlistLogoUrl, sourceId = sourceId)
                     else AsyncImage(model = thumbUrl, contentDescription = null, modifier = Modifier.fillMaxSize())
                 } else {
                     OwnTVIcon(fallbackIcon, tint = colors.onSurfaceVariant, modifier = Modifier.size(22.dp))

@@ -50,6 +50,7 @@ import tv.own.owntv.ui.images.ChannelLogoImage
 import tv.own.owntv.core.player.PlayerControl
 import tv.own.owntv.core.player.ControlCluster
 import tv.own.owntv.ui.components.OwnTVButton
+import tv.own.owntv.ui.components.OwnTVButtonStyle
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.theme.OwnTVTheme
 
@@ -320,6 +321,7 @@ internal fun BottomBar(
     favorite: Boolean = false, onToggleFavorite: (() -> Unit)? = null,
     onOpenDialog: (HudDialog) -> Unit, onPip: (() -> Unit)?, onAudioMode: (() -> Unit)?,
     onRecordThis: (() -> Unit)? = null, recordingThis: Boolean = false,
+    liveFormatLabel: String? = null,
     onBack: () -> Unit, modifier: Modifier = Modifier,
 ) {
     // Changes only while rewound into the archive. The film position is read lower still, by
@@ -406,6 +408,10 @@ internal fun BottomBar(
             }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (liveFormatLabel != null) {
+                    OwnTVButton(liveFormatLabel, onClick = { onOpenDialog(HudDialog.LIVE_FORMAT) },
+                        style = OwnTVButtonStyle.SECONDARY, compact = true)
+                }
                 // H2 — the ORDER is core's, exactly as in the media cluster above. Each control
                 // keeps its own composable and condition; only the sequence is shared.
                 PlayerControl.clusterFor(tv = true, cluster = ControlCluster.TOOLS).forEach { control ->

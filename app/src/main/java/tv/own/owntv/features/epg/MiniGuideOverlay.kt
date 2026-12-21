@@ -40,11 +40,13 @@ fun MiniGuideOverlay(
     var selectedId by remember { mutableLongStateOf(currentId) }
     val index = channels.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     val channel = channels[index]
-    var cursor by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // Keep the database window stable at the timeline edges for the life of this overlay.
+    val openedAt = remember(openedContext) { System.currentTimeMillis() }
+    var cursor by remember { mutableLongStateOf(openedAt) }
     var retry by remember { mutableIntStateOf(0) }
     val now = System.currentTimeMillis()
-    val oldest = tv.own.owntv.core.epg.GuideHistoryPolicy.windowStart(now, channel.catchupDays)
-    val latest = now + 7 * 86_400_000L
+    val oldest = tv.own.owntv.core.epg.GuideHistoryPolicy.windowStart(openedAt, channel.catchupDays)
+    val latest = openedAt + 7 * 86_400_000L
     LaunchedEffect(channel.id) { cursor = cursor.coerceIn(oldest, latest - 1) }
     val window = guideReadWindow(cursor, oldest, latest)
     val owner = remember(channel, contextKey, window, retry) { liveVm.catchupOwner(channel) }
@@ -86,8 +88,8 @@ fun MiniGuideOverlay(
                     when (event.key) {
                         Key.DirectionUp -> selectedId = channels[(index - 1).coerceAtLeast(0)].id
                         Key.DirectionDown -> selectedId = channels[(index + 1).coerceAtMost(channels.lastIndex)].id
-                        Key.ChannelUp -> onZap(-1)
-                        Key.ChannelDown -> onZap(1)
+                        Key.ChannelUp -> onZap(1)
+                        Key.ChannelDown -> onZap(-1)
                         Key.DirectionLeft, Key.DirectionRight -> {
                             val delta = if (event.key == Key.DirectionLeft) -1 else 1
                             val next = programmeRow?.adjacentTime(cursor, delta)

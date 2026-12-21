@@ -2501,6 +2501,18 @@
     "artifact": "gradle-9.9.1-src.zip"
   },
   {
+    "group": "gradle",
+    "name": "gradle",
+    "version": "9.9.2",
+    "artifact": "gradle-9.9.2-src.zip"
+  },
+  {
+    "group": "gradle",
+    "name": "gradle",
+    "version": "9.9.3",
+    "artifact": "gradle-9.9.3-src.zip"
+  },
+  {
     "group": "org.jetbrains.kotlin",
     "name": "kotlin-stdlib",
     "version": "2.4.21",

@@ -33,10 +33,59 @@ class ChannelPressGestureTest {
     }
     @Test fun repeatedKeyDownDoesNotResetElapsedTime() {
         val press = ChannelPressGesture()
-        assertTrue(press.begin(100))
-        assertFalse(press.begin(2_099))
+        val key = RemoteShortcutKey(deviceId = 1, keyCode = 23, downTime = 100L)
+        assertTrue(press.begin(100, key))
+        assertFalse(press.begin(2_098, key, repeatCount = 1))
+        assertFalse(press.begin(2_099, key))
         assertEquals(ChannelPressAction.VERSIONS, press.release(2_100))
     }
+
+    @Test fun freshTapAfterAMissingReleaseStartsItsOwnTimer() {
+        val press = ChannelPressGesture()
+        val first = RemoteShortcutKey(deviceId = 1, keyCode = 23, downTime = 100L)
+        val second = first.copy(downTime = 2_200L)
+        assertTrue(press.begin(100, first))
+        assertTrue(press.begin(2_200, second))
+        assertFalse(press.ownsKey(first))
+        assertTrue(press.ownsKey(second))
+        assertEquals(ChannelPressAction.PLAY, press.release(2_230))
+    }
+
+    @Test fun releaseFromAnotherRemoteOrKeyCannotFinishThePress() {
+        val press = ChannelPressGesture()
+        val key = RemoteShortcutKey(deviceId = 1, keyCode = 23, downTime = 100L)
+        assertTrue(press.begin(100, key))
+        assertFalse(press.ownsKey(key.copy(deviceId = 2)))
+        assertFalse(press.ownsKey(key.copy(keyCode = 66)))
+        assertTrue(press.ownsKey(key))
+    }
+
+    @Test fun repeatAfterFocusLossCannotRestartTheAbandonedPress() {
+        val press = ChannelPressGesture()
+        val key = RemoteShortcutKey(deviceId = 1, keyCode = 23, downTime = 100L)
+        assertTrue(press.begin(100, key))
+        press.cancel()
+        assertFalse(press.begin(2_500, key, repeatCount = 1))
+        assertFalse(press.ownsKey(key))
+        assertNull(press.menuDeadline())
+        assertNull(press.release(3_200))
+    }
+
+    @Test fun touchAndRemoteDoNotTakeOverEachOthersPress() {
+        val press = ChannelPressGesture()
+        val key = RemoteShortcutKey(deviceId = 1, keyCode = 23, downTime = 150L)
+        assertTrue(press.begin(100))
+        assertFalse(press.begin(150, key))
+        assertFalse(press.ownsKey(key))
+        assertEquals(ChannelPressAction.PLAY, press.release(180))
+
+        val nextKey = key.copy(downTime = 200L)
+        assertTrue(press.begin(200, nextKey))
+        assertFalse(press.begin(220))
+        assertTrue(press.ownsKey(nextKey))
+        assertEquals(ChannelPressAction.PLAY, press.release(250))
+    }
+
     @Test fun focusLossDragOrDisposalCancelsWithoutAction() {
         val press = ChannelPressGesture()
         press.begin(100)

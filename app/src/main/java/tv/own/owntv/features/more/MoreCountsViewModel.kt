@@ -8,7 +8,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -31,7 +30,7 @@ data class TypeCounts(val live: Int = 0, val movies: Int = 0, val series: Int = 
     val total: Int get() = live + movies + series
 }
 
-/** One row of the Favourites / History pane list: what it is called and which type it is. */
+/** One row of the Favourites pane list: what it is called and which type it is. */
 data class PaneItem(val name: String, val type: MediaType)
 
 /** How many of each type the pane lists. Enough to be useful, short enough to stay a preview. */
@@ -46,13 +45,6 @@ private const val PANE_ITEMS = 5
  */
 data class SyncSnapshot(val listening: Boolean = false, val devices: List<PairedDevice> = emptyList())
 
-/**
- * The counts the More rows and the two new screens' tabs carry.
- *
- * Every one of these queries already exists on the DAOs — `countFavorites` and `countHistory`, both
- * joined to the content table so a favourite whose channel went stale on a re-sync is not counted
- * before the relink purges it. Nothing here is a new query.
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MoreCountsViewModel(
     private val channelDao: ChannelDao,
@@ -86,26 +78,11 @@ class MoreCountsViewModel(
         .map { context -> context.copy(sources = context.sources.map { it.copy(syncMovies = false, syncSeries = false) }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActiveProfileSources(-1L, emptyList()))
 
-    val favorites: StateFlow<TypeCounts> = counts(favorites = true)
-    val history: StateFlow<TypeCounts> = counts(favorites = false)
+    val favorites: StateFlow<TypeCounts> = counts()
 
-    /**
-     * The names behind the counts, for the Favourites and History panes — **read-only, and never a
-     * browse view model.**
-     *
-     * Plan Z defect 6 is the reason this is a plain snapshot query and not the pinned pane: the TV
-     * app has one Activity and no nav graph, so `koinViewModel()` hands out one shared instance and
-     * a pane borrowing a shared browse screen would fight the destination over which folder is pinned. These
-     * DAO calls own no state at all.
-     *
-     * Re-queried whenever the counts change, which is what makes a snapshot behave: star something
-     * and the count flow ticks, so the list is rebuilt with it.
-     */
-    val favoriteItems: StateFlow<List<PaneItem>> = items(favorites = true)
-    val historyItems: StateFlow<List<PaneItem>> = items(favorites = false)
-
-    private fun items(favorites: Boolean): StateFlow<List<PaneItem>> =
-        combine(ctx, if (favorites) this.favorites else this.history) { c, _ -> c }
+    // Reading snapshots keeps this preview independent of the live channel list's focus and filters.
+    val favoriteItems: StateFlow<List<PaneItem>> =
+        combine(ctx, favorites) { c, _ -> c }
             .flatMapLatest { c ->
                 flow {
                     if (c.profileId < 0) {
@@ -116,28 +93,19 @@ class MoreCountsViewModel(
                     val key = ContentOrderEntity.FAV_CONTEXT
                     emit(
                         buildList {
-                            if (favorites) {
-                                channelDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.LIVE), PANE_ITEMS)
-                                    .forEach { add(PaneItem(it.name, MediaType.LIVE)) }
-                                movieDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.MOVIE), PANE_ITEMS)
-                                    .forEach { add(PaneItem(it.name, MediaType.MOVIE)) }
-                                seriesDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.SERIES), PANE_ITEMS)
-                                    .forEach { add(PaneItem(it.name, MediaType.SERIES)) }
-                            } else {
-                                channelDao.recentlyWatchedWithTimestampFiltered(c.profileId, ids(MediaType.LIVE), PANE_ITEMS)
-                                    .first().forEach { add(PaneItem(it.channel.name, MediaType.LIVE)) }
-                                movieDao.recentlyWatchedSnapshot(c.profileId, ids(MediaType.MOVIE), PANE_ITEMS)
-                                    .forEach { add(PaneItem(it.name, MediaType.MOVIE)) }
-                                seriesDao.recentlyWatchedSnapshot(c.profileId, ids(MediaType.SERIES), PANE_ITEMS)
-                                    .forEach { add(PaneItem(it.name, MediaType.SERIES)) }
-                            }
+                            channelDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.LIVE), PANE_ITEMS)
+                                .forEach { add(PaneItem(it.name, MediaType.LIVE)) }
+                            movieDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.MOVIE), PANE_ITEMS)
+                                .forEach { add(PaneItem(it.name, MediaType.MOVIE)) }
+                            seriesDao.snapshotFavoritesManual(c.profileId, key, ids(MediaType.SERIES), PANE_ITEMS)
+                                .forEach { add(PaneItem(it.name, MediaType.SERIES)) }
                         },
                     )
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private fun counts(favorites: Boolean): StateFlow<TypeCounts> = ctx
+    private fun counts(): StateFlow<TypeCounts> = ctx
         .flatMapLatest { c ->
             if (c.profileId < 0) {
                 flowOf(TypeCounts())
@@ -146,12 +114,9 @@ class MoreCountsViewModel(
                 // other count flow in the app uses.
                 fun ids(type: MediaType) = c.sourceIdsFor(type).ifEmpty { listOf(-1L) }
                 combine(
-                    if (favorites) channelDao.countFavorites(c.profileId, ids(MediaType.LIVE))
-                    else channelDao.countHistory(c.profileId, ids(MediaType.LIVE)),
-                    if (favorites) movieDao.countFavorites(c.profileId, ids(MediaType.MOVIE))
-                    else movieDao.countHistory(c.profileId, ids(MediaType.MOVIE)),
-                    if (favorites) seriesDao.countFavorites(c.profileId, ids(MediaType.SERIES))
-                    else seriesDao.countHistory(c.profileId, ids(MediaType.SERIES)),
+                    channelDao.countFavorites(c.profileId, ids(MediaType.LIVE)),
+                    movieDao.countFavorites(c.profileId, ids(MediaType.MOVIE)),
+                    seriesDao.countFavorites(c.profileId, ids(MediaType.SERIES)),
                     ::TypeCounts,
                 )
             }

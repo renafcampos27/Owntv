@@ -78,6 +78,65 @@ class GuideRowCacheTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun visibleRowGetsStoredProgrammesFromPrefetchBeforeArchiveFinishes() = runBlocking {
+        withTimeout(3_000) {
+            val cache = GuideRowCache<String, Int>(this, 4, 10)
+            val readStored = CompletableDeferred<Unit>()
+            val finishArchive = CompletableDeferred<Unit>()
+            val prefetch = async {
+                cache.get("fixture") { publish ->
+                    publish(listOf(1))
+                    readStored.complete(Unit)
+                    finishArchive.await()
+                    listOf(1, 2)
+                }
+            }
+            readStored.await()
+            val preview = CompletableDeferred<List<Int>>()
+            val visible = async {
+                cache.get("fixture", onPreview = { preview.complete(it) }) { error("Duplicate read") }
+            }
+            assertEquals(listOf(1), preview.await())
+            assertFalse(visible.isCompleted)
+            assertNull(cache.peek("fixture"))
+
+            finishArchive.complete(Unit)
+            assertEquals(listOf(1, 2), visible.await())
+            assertEquals(visible.await(), prefetch.await())
+            assertEquals(listOf(1, 2), cache.peek("fixture"))
+        }
+    }
+
+    @Test fun invalidatedReadCannotPublishItsLateStoredProgrammes() = runBlocking {
+        withTimeout(3_000) {
+            val cache = GuideRowCache<String, Int>(this, 4, 10)
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val previews = mutableListOf<List<Int>>()
+            val stale = async {
+                cache.get("fixture", onPreview = { previews.add(it) }) { publish ->
+                    withContext(NonCancellable) {
+                        started.complete(Unit)
+                        finish.await()
+                        publish(listOf(1))
+                        listOf(1)
+                    }
+                }
+            }
+            started.await()
+            cache.invalidate()
+            try {
+                assertEquals(listOf(2), cache.get("fixture") { listOf(2) })
+            } finally {
+                finish.complete(Unit)
+            }
+
+            try { stale.await(); fail("Invalidated read returned") } catch (_: CancellationException) { }
+            assertTrue(previews.isEmpty())
+            assertEquals(listOf(2), cache.peek("fixture"))
+        }
+    }
+
     @Test fun concurrentQueriesHaveAnExplicitBudget() = runBlocking {
         val cache = GuideRowCache<Int, Int>(this, 10, 20)
         val fourStarted = CompletableDeferred<Unit>()

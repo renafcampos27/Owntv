@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
@@ -22,6 +23,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
@@ -31,6 +33,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 enum class ChannelPressStage {
@@ -55,6 +58,7 @@ internal fun Modifier.channelPressInput(
     val menu by rememberUpdatedState(onMenu)
     val progressCallback by rememberUpdatedState(onProgress)
     val scope = rememberCoroutineScope()
+    val windowInfo = LocalWindowInfo.current
     val gesture = remember { ChannelPressGesture() }
     val pending = remember { ChannelPressPending() }
     fun dispatch(action: ChannelPressAction?) {
@@ -65,7 +69,7 @@ internal fun Modifier.channelPressInput(
             null -> Unit
         }
     }
-    fun finish(cancelled: Boolean, now: Long = SystemClock.uptimeMillis()) {
+    fun clearPressFeedback(cancelled: Boolean) {
         pending.timer?.cancel()
         pending.timer = null
         progressCallback?.invoke(0f, 0L, ChannelPressStage.IDLE)
@@ -73,16 +77,29 @@ internal fun Modifier.channelPressInput(
             interaction.tryEmit(if (cancelled) PressInteraction.Cancel(it) else PressInteraction.Release(it))
         }
         pending.press = null
+    }
+    fun finish(cancelled: Boolean, now: Long = SystemClock.uptimeMillis()) {
+        clearPressFeedback(cancelled)
         if (cancelled) gesture.cancel() else dispatch(gesture.release(now))
     }
-    fun begin(now: Long, position: Offset) {
-        if (!gesture.begin(now)) return
-        pending.press = PressInteraction.Press(position).also { interaction.tryEmit(it) }
+    fun begin(now: Long, position: Offset, key: RemoteShortcutKey? = null, repeatCount: Int = 0): PressInteraction.Press? {
+        if (!gesture.begin(now, key, repeatCount)) return null
+        if (pending.press != null) clearPressFeedback(cancelled = true)
+        val press = PressInteraction.Press(position).also { interaction.tryEmit(it) }
+        pending.press = press
         pending.timer = scope.launch {
-            val startUptime = now
+            if (key != null) launch {
+                snapshotFlow { windowInfo.isWindowFocused }.first { !it }
+                if (pending.press === press) finish(cancelled = true)
+            }
             while (true) {
+                if (pending.press !== press) break
+                if (key != null && !windowInfo.isWindowFocused) {
+                    finish(cancelled = true)
+                    break
+                }
                 val current = SystemClock.uptimeMillis()
-                val elapsed = (current - startUptime).coerceAtLeast(0L)
+                val elapsed = (current - now).coerceAtLeast(0L)
                 val progress = (elapsed.toFloat() / ChannelPressGesture.MENU_MS).coerceIn(0f, 1f)
                 val stage = stageForElapsed(elapsed)
                 progressCallback?.invoke(progress, elapsed, stage)
@@ -93,8 +110,9 @@ internal fun Modifier.channelPressInput(
                 delay(32L)
             }
         }
+        return press
     }
-    DisposableEffect(enabled) { onDispose { finish(cancelled = true) } }
+    DisposableEffect(enabled, interaction, windowInfo) { onDispose { finish(cancelled = true) } }
 
     semantics(mergeDescendants = true) {
         role = Role.Button
@@ -106,10 +124,16 @@ internal fun Modifier.channelPressInput(
         val activation = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar
         if (!activation || !enabled) false
         else {
-            when (event.type) {
-                KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) begin(event.nativeKeyEvent.eventTime, Offset.Zero)
-                KeyEventType.KeyUp -> finish(event.nativeKeyEvent.isCanceled, event.nativeKeyEvent.eventTime)
-                else -> Unit
+            if (!windowInfo.isWindowFocused) {
+                finish(cancelled = true)
+            } else {
+                val native = event.nativeKeyEvent
+                val key = native.shortcutKey
+                when (event.type) {
+                    KeyEventType.KeyDown -> begin(native.eventTime, Offset.Zero, key, native.repeatCount)
+                    KeyEventType.KeyUp -> if (gesture.ownsKey(key)) finish(native.isCanceled, native.eventTime)
+                    else -> Unit
+                }
             }
             true
         }
@@ -120,13 +144,13 @@ internal fun Modifier.channelPressInput(
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
-                begin(SystemClock.uptimeMillis(), down.position)
+                val press = begin(SystemClock.uptimeMillis(), down.position)
                 try {
                     val up = waitForUpOrCancellation()
                     up?.consume()
-                    finish(cancelled = up == null)
+                    if (press != null && pending.press === press) finish(cancelled = up == null)
                 } finally {
-                    finish(cancelled = true)
+                    if (press != null && pending.press === press) finish(cancelled = true)
                 }
             }
         }

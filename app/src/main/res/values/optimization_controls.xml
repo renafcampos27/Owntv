@@ -79,6 +79,6 @@
     <string name="catchup_format_ts">TS</string>
     <string name="catchup_format_hls">HLS</string>
     <string name="settings_channel_reopen_interval">Interval before reopening the same channel</string>
-    <string name="settings_channel_reopen_interval_description">Waits only for the remaining time since leaving that channel. New channels open without this wait. Default: 20 seconds; adjustable from 10 to 50. This wait does not count towards the opening timeout.</string>
+    <string name="settings_channel_reopen_interval_description">Optional wait after the provider refuses a recent channel return. Off by default. Server Retry-After still applies.</string>
     <string name="stream_info_scroll_hint">↑ / ↓ More information · Back: close</string>
 </resources>

@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -59,6 +60,8 @@ import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.dao.resolveExistingProfileId
 import tv.own.owntv.core.database.entity.SourceEntity
+import tv.own.owntv.core.database.OwnTVDatabase
+import tv.own.owntv.core.database.transaction
 import tv.own.owntv.core.model.HlsSupport
 import tv.own.owntv.core.model.SourceType
 import tv.own.owntv.core.parser.HlsProbe
@@ -95,6 +98,7 @@ private sealed interface HlsTestUi {
     data class Failed(val rawMessage: String) : HlsTestUi
 }
 
+private class HlsTestRequest(val source: SourceEntity, val key: String)
 
 @Composable
 fun AddSourceScreen(
@@ -206,16 +210,7 @@ fun AddSourceScreen(
     val channelDao: ChannelDao = koinInject()
     val sourceDao: SourceDao = koinInject()
     val existingSources by sourceDao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
-    var hlsTest by remember { mutableStateOf<HlsTestUi>(HlsTestUi.Idle) }
-    // A tested verdict outranks whatever the last sync recorded, so the note under the toggle updates
-    // right away — including while ADDING, where there is no row to write to yet.
-    var testedSupport by remember(initial) { mutableStateOf<HlsSupport?>(null) }
-    // A verdict belongs to the credentials it was measured against. Editing any of them drops it —
-    // a green "HLS works" sitting next to a server URL it never tested is worse than no answer.
-    LaunchedEffect(server, username, password) {
-        hlsTest = HlsTestUi.Idle
-        testedSupport = null
-    }
+    val database: OwnTVDatabase = koinInject()
 
     // ---- "Test connection" (all three source types) ----
     // Runs against what is TYPED, not what is saved, so an account can be checked while adding it.
@@ -253,6 +248,17 @@ fun AddSourceScreen(
                 userAgent = ua,
             )
         }
+    }
+
+    val hlsKey = remember(kind, server, username, password, userAgent) { formSource().hlsProbeKey() }
+    var hlsTest by remember(draft, hlsKey) { mutableStateOf<HlsTestUi>(HlsTestUi.Idle) }
+    var hlsRequest by remember(draft, hlsKey) { mutableStateOf<HlsTestRequest?>(null) }
+    val testedSupport = (hlsTest as? HlsTestUi.Complete)?.test?.let {
+        it.provenSupport() ?: it.declared?.let(HlsSupport::of) ?: HlsSupport.UNKNOWN
+    }
+    val savedSource = existingSources.firstOrNull { it.id == initial?.id }
+    val savedSupport = remember(savedSource, hlsKey) {
+        savedSource?.takeIf { hlsKey != null && it.hlsProbeKey() == hlsKey }?.hlsSupported
     }
 
     /**
@@ -304,49 +310,45 @@ fun AddSourceScreen(
     }
 
     fun runHlsTest() {
+        if (hlsTest is HlsTestUi.Testing) return
+        val source = formSource()
+        val key = source.hlsProbeKey()?.takeIf { it == hlsKey } ?: return
+        hlsRequest = HlsTestRequest(source, key)
         hlsTest = HlsTestUi.Testing
-        scope.launch {
-            val probeSource = SourceEntity(
-                id = initial?.id ?: 0L,
-                name = name,
-                type = SourceType.XTREAM,
-                url = server.trim(),
-                username = username.trim(),
-                password = password,
-                userAgent = userAgent.trim().takeIf { it.isNotBlank() },
-            )
-            // Stream ids belong to the panel that issued them, so a saved channel is only a valid
-            // shortcut while the form still points at the same account.
-            val sameAccount = initial != null && initial.type == SourceType.XTREAM &&
-                initial.url.trim() == probeSource.url &&
-                initial.username?.trim() == probeSource.username &&
-                initial.password == probeSource.password
-            val result = try {
-                val known = if (sameAccount && probeSource.id > 0) channelDao.anyRemoteId(probeSource.id) else null
-                xtreamClient.testHlsSupport(probeSource, known)
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (e: Exception) {
-                hlsTest = HlsTestUi.Failed(e.message ?: e.javaClass.simpleName)
-                return@launch
+    }
+
+    LaunchedEffect(draft, hlsKey, hlsRequest) {
+        val request = hlsRequest ?: return@LaunchedEffect
+        val source = request.source
+        fun ownsTest() = hlsRequest === request && formSource().hlsProbeKey() == request.key
+        try {
+            val result = runCurrentHlsProbe(::ownsTest) {
+                // A saved stream ID is only useful for the same playlist settings.
+                val known = if (source.id > 0 && sourceDao.getById(source.id)?.hlsProbeKey() == request.key) {
+                    channelDao.anyRemoteId(source.id)
+                } else null
+                if (!ownsTest()) throw CancellationException()
+                xtreamClient.testHlsSupport(source, known)
+            } ?: return@LaunchedEffect
+            val test = result.getOrElse {
+                hlsTest = HlsTestUi.Failed(it.message ?: it.javaClass.simpleName)
+                return@LaunchedEffect
             }
-            val currentForm = formSource()
-            if (currentForm.url.trim() != probeSource.url || currentForm.username?.trim() != probeSource.username ||
-                currentForm.password != probeSource.password || currentForm.userAgent != probeSource.userAgent) return@launch
-            hlsTest = HlsTestUi.Complete(result)
-            // Only a decisive probe is worth storing. "Busy" and "couldn't verify" fall back to the
-            // panel's claim for the wording, but must not overwrite an earlier proven answer.
-            val proven = when (result.probe) {
-                HlsProbe.Served -> HlsSupport.SUPPORTED
-                is HlsProbe.NotServed -> HlsSupport.UNSUPPORTED
-                else -> null
+            hlsTest = HlsTestUi.Complete(test)
+            val proven = test.provenSupport() ?: return@LaunchedEffect
+            if (source.id <= 0) return@LaunchedEffect
+            // Read and write together so a concurrent playlist edit cannot receive an old verdict.
+            database.transaction {
+                if (ownsTest() && sourceDao.getById(source.id)?.hlsProbeKey() == request.key && ownsTest()) {
+                    sourceDao.updateHlsSupport(source.id, proven)
+                }
             }
-            testedSupport = proven ?: result.declared?.let(HlsSupport::of) ?: HlsSupport.UNKNOWN
-            if (proven != null && sameAccount && probeSource.id > 0 &&
-                sourceDao.getById(probeSource.id)?.let { it.url.trim() == probeSource.url &&
-                    it.username?.trim() == probeSource.username && it.password == probeSource.password } == true) {
-                sourceDao.updateHlsSupport(probeSource.id, proven)
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("OwnTVSetup", "Could not save HLS support for source ${source.id}: ${error.javaClass.simpleName}")
+        } finally {
+            if (hlsRequest === request && hlsTest is HlsTestUi.Testing) hlsTest = HlsTestUi.Idle
         }
     }
 
@@ -539,7 +541,7 @@ fun AddSourceScreen(
                     // Re-entry is blocked HERE rather than through `enabled`: a disabled FocusableSurface
                     // is not a focus target, so flipping it off under the user's cursor would drop D-pad
                     // focus off the screen for the length of the probe.
-                    onClick = { if (hlsTest !is HlsTestUi.Testing) runHlsTest() },
+                    onClick = ::runHlsTest,
                     style = OwnTVButtonStyle.SECONDARY,
                     // Needs the credentials, but not a synced playlist: the probe pulls one stream id
                     // straight off the panel when the source is new.
@@ -569,7 +571,7 @@ fun AddSourceScreen(
                 ToggleRow(
                     label = stringResource(CoreR.string.setup_prefer_hls_live_tv),
                     desc = stringResource(
-                        when (testedSupport ?: initial?.hlsSupported ?: HlsSupport.UNKNOWN) {
+                        when (testedSupport ?: savedSupport ?: HlsSupport.UNKNOWN) {
                             HlsSupport.SUPPORTED -> CoreR.string.setup_prefer_hls_description_supported
                             HlsSupport.UNSUPPORTED -> CoreR.string.setup_prefer_hls_description_unsupported
                             HlsSupport.UNKNOWN -> CoreR.string.setup_prefer_hls_description

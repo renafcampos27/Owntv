@@ -73,7 +73,13 @@ class RecordingsViewModel(
      */
     private val _timersAreExact = MutableStateFlow(recordings.timersAreExact())
     val timersAreExact = _timersAreExact.asStateFlow()
-    fun refreshAlarmPermission() { _timersAreExact.value = recordings.timersAreExact() }
+    fun refreshAlarmPermission() {
+        val exact = recordings.timersAreExact()
+        if (_timersAreExact.value != exact) {
+            _timersAreExact.value = exact
+            recordings.requestTimerRearm()
+        }
+    }
     val unarmedRecordingIds = recordings.unarmedRecordingIds
     private val _rearmingIds = MutableStateFlow<Set<Long>>(emptySet())
     val rearmingIds = _rearmingIds.asStateFlow()

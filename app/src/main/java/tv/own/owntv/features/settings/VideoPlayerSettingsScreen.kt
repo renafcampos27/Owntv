@@ -60,6 +60,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.own.owntv.core.database.entity.FOLLOW_GLOBAL_LATENCY_SECS
 import tv.own.owntv.R
+import tv.own.owntv.core.settings.LiveFormatTimeout
+import tv.own.owntv.core.settings.LiveInitialFormat
 import tv.own.owntv.core.settings.SubtitleStyle
 import tv.own.owntv.player.ZoomMode
 import tv.own.owntv.player.alignment
@@ -124,7 +126,7 @@ internal val VIDEO_QUICK_ROWS: List<VideoQuickRef> = listOf(
     VideoQuickRef("vp_afr_resolution", SECTION_ENGINE, OwnTVIcon.ASPECT, CoreR.string.settings_afr_resolution, R.string.settings_afr_resolution_description),
     VideoQuickRef("vp_channel_playback", SECTION_ENGINE, OwnTVIcon.LIST_GRID, CoreR.string.settings_channel_playback, CoreR.string.settings_channel_playback_description),
     VideoQuickRef("vp_tls", SECTION_ENGINE, OwnTVIcon.LIVE_TV, CoreR.string.playback_tls_title, CoreR.string.playback_tls_description),
-    VideoQuickRef("vp_hls_only", SECTION_ENGINE, OwnTVIcon.LIVE_TV, CoreR.string.settings_live_hls_only, CoreR.string.settings_live_hls_only_description),
+    VideoQuickRef("vp_hls_only", SECTION_LIVE, OwnTVIcon.LIVE_TV, R.string.settings_live_initial_format, R.string.settings_live_initial_format_desc),
     VideoQuickRef("vp_live_engine", SECTION_ENGINE, OwnTVIcon.PLAY, CoreR.string.settings_live_tv_player, CoreR.string.settings_live_player_description),
     VideoQuickRef("vp_live_engine_sources", SECTION_ENGINE, OwnTVIcon.PLAY, CoreR.string.settings_live_engine_per_playlist, CoreR.string.settings_live_engine_per_playlist_description),
     VideoQuickRef("vp_vod_engine", SECTION_ENGINE, OwnTVIcon.PLAY, R.string.settings_movies_series_player, R.string.settings_movies_player_description),
@@ -242,8 +244,8 @@ internal fun videoQuickBinding(key: String, vm: SettingsViewModel): VideoQuickBi
             link(tlsPolicyLabel(config.global), config.global != PlaybackTlsPolicy.STRICT)
         }
         "vp_hls_only" -> {
-            val on by vm.liveHlsOnly.collectAsStateWithLifecycle()
-            toggle(onOff(on), on) { vm.setLiveHlsOnly(!on) }
+            val mode by vm.liveInitialFormat.collectAsStateWithLifecycle()
+            link(initialFormatLabel(mode))
         }
         "vp_live_engine" -> {
             val engine by vm.liveEnginePreference.collectAsStateWithLifecycle()
@@ -323,7 +325,7 @@ internal fun videoQuickBinding(key: String, vm: SettingsViewModel): VideoQuickBi
         }
         "vp_reopen_interval" -> {
             val secs by vm.channelReopenIntervalSecs.collectAsStateWithLifecycle()
-            link(stringResource(CoreR.string.settings_video_seconds, secs))
+            link(if (secs == 0) stringResource(CoreR.string.common_off) else stringResource(CoreR.string.settings_video_seconds, secs))
         }
         "vp_tune_timeout" -> {
             val secs by vm.liveTuneTimeoutSecs.collectAsStateWithLifecycle()
@@ -508,6 +510,7 @@ fun VideoPlayerSettingsScreen(
     val queueing by vm.decoderQueueing.collectAsStateWithLifecycle()
     val vodEngine by vm.vodEnginePreference.collectAsStateWithLifecycle()
     val hlsOnly by vm.liveHlsOnly.collectAsStateWithLifecycle()
+    val initialFormat by vm.liveInitialFormat.collectAsStateWithLifecycle()
     val tlsConfig by vm.playbackTlsConfig.collectAsStateWithLifecycle()
     var tlsSourceId by remember { mutableStateOf<Long?>(null) }
     val channelPlaybackConfigs by vm.channelPlaybackConfigs.collectAsStateWithLifecycle()
@@ -545,6 +548,7 @@ fun VideoPlayerSettingsScreen(
     val livePreroll by vm.livePrerollSecs.collectAsStateWithLifecycle()
     val reopenInterval by vm.channelReopenIntervalSecs.collectAsStateWithLifecycle()
     val liveTuneTimeout by vm.liveTuneTimeoutSecs.collectAsStateWithLifecycle()
+    val liveFormatAttemptMs by vm.liveFormatAttemptMs.collectAsStateWithLifecycle()
     // The playback settings that also appear on the Settings root. They live here too so that Video
     // player is the one complete list; the root rows are shortcuts to the same values (item 14).
     val preferSdr by vm.preferSdr.collectAsStateWithLifecycle()
@@ -571,9 +575,6 @@ fun VideoPlayerSettingsScreen(
     // First lambda runs on "I understand", second on "Cancel".
     var lowWarning by remember { mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null) }
 
-    // OpenSubtitles account lives as an in-place sub-screen of this tab (plan §15). These three
-    // are declared before the early return so they survive while the sub-screen is shown — that's
-    // what lets Back land focus on the row that opened it instead of the top of the list.
     var dialog by remember { mutableStateOf(Dialog.NONE) }
     /** Whether the Custom-latency stepper actually set a value this time round — the mode switch to
      *  Custom, and the low-latency acknowledgement, both hang off that rather than off merely opening it. */
@@ -739,9 +740,7 @@ fun VideoPlayerSettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .roundedPanel()
-            // onEnter fires for any entry from outside the group — including our own dialog-close
-            // restores (the dialogs live outside it) and the return from the OpenSubtitles sub-screen —
-            // so it must prefer the pending return row over the section column.
+            // Restore the pending dialog row before falling back to the section column.
             .focusProperties {
                 onEnter = {
                     if (lowWarning != null) {
@@ -896,13 +895,6 @@ fun VideoPlayerSettingsScreen(
             primaryChip = tlsConfig.global != PlaybackTlsPolicy.STRICT,
             modifier = Modifier.focusRequester(dialogRowFocus.getValue(Dialog.TLS)),
             onClick = { savedScroll = scrollState.value; dialog = Dialog.TLS },
-        )
-        Row2(
-            quickKey = "vp_hls_only",
-            icon = OwnTVIcon.LIVE_TV, title = stringResource(CoreR.string.settings_live_hls_only),
-            desc = stringResource(CoreR.string.settings_live_hls_only_description),
-            chip = stringResource(if (hlsOnly) CoreR.string.common_on else CoreR.string.common_off), primaryChip = hlsOnly,
-            onClick = { vm.setLiveHlsOnly(!hlsOnly) },
         )
         Row2(
             quickKey = "vp_channel_playback",
@@ -1225,6 +1217,25 @@ fun VideoPlayerSettingsScreen(
             modifier = Modifier.focusRequester(dialogRowFocus.getValue(Dialog.LIVE_TUNE_TIMEOUT)),
             onClick = { savedScroll = scrollState.value; dialog = Dialog.LIVE_TUNE_TIMEOUT },
         )
+        Row2(
+            quickKey = "vp_hls_only",
+            icon = OwnTVIcon.LIVE_TV,
+            title = stringResource(R.string.settings_live_initial_format),
+            desc = stringResource(R.string.settings_live_initial_format_desc),
+            chip = initialFormatLabel(initialFormat),
+            chevron = true,
+            modifier = Modifier.focusRequester(dialogRowFocus.getValue(Dialog.LIVE_INITIAL_FORMAT)),
+            onClick = { savedScroll = scrollState.value; dialog = Dialog.LIVE_INITIAL_FORMAT },
+        )
+        Row2(
+            icon = OwnTVIcon.LIVE_TV,
+            title = stringResource(R.string.settings_live_format_attempt),
+            desc = stringResource(R.string.settings_live_format_attempt_desc),
+            chip = liveFormatTimeoutLabel(liveFormatAttemptMs),
+            chevron = true,
+            modifier = Modifier.focusRequester(dialogRowFocus.getValue(Dialog.LIVE_FORMAT_TIMEOUT)),
+            onClick = { savedScroll = scrollState.value; dialog = Dialog.LIVE_FORMAT_TIMEOUT },
+        )
         if (sources.isNotEmpty()) {
             Row2(
                 quickKey = "vp_preroll_sources",
@@ -1516,7 +1527,7 @@ fun VideoPlayerSettingsScreen(
         Dialog.CHANNEL_REOPEN_INTERVAL -> PickerDialog(
             title = stringResource(R.string.settings_channel_reopen_interval),
             options = tv.own.owntv.core.settings.ChannelReopenInterval.CHOICES.map {
-                it.toString() to stringResource(CoreR.string.settings_video_seconds, it)
+                it.toString() to if (it == 0) stringResource(CoreR.string.common_off) else stringResource(CoreR.string.settings_video_seconds, it)
             },
             selected = reopenInterval.toString(),
             onSelect = { vm.setChannelReopenIntervalSecs(it.toIntOrNull() ?: tv.own.owntv.core.settings.ChannelReopenInterval.DEFAULT_SECONDS); dialog = Dialog.NONE },
@@ -1529,6 +1540,21 @@ fun VideoPlayerSettingsScreen(
             },
             selected = liveTuneTimeout.toString(),
             onSelect = { vm.setLiveTuneTimeoutSecs(it.toIntOrNull() ?: 0); dialog = Dialog.NONE },
+            onDismiss = { dialog = Dialog.NONE },
+        )
+        Dialog.LIVE_INITIAL_FORMAT -> PickerDialog(
+            title = stringResource(R.string.settings_live_initial_format),
+            options = LiveInitialFormat.entries.map { it.name to initialFormatLabel(it) },
+            descriptions = LiveInitialFormat.entries.associate { it.name to initialFormatDescription(it, liveFormatAttemptMs) },
+            selected = initialFormat.name,
+            onSelect = { value -> vm.setLiveInitialFormat(LiveInitialFormat.valueOf(value)); dialog = Dialog.NONE },
+            onDismiss = { dialog = Dialog.NONE },
+        )
+        Dialog.LIVE_FORMAT_TIMEOUT -> PickerDialog(
+            title = stringResource(R.string.settings_live_format_attempt),
+            options = LiveFormatTimeout.CHOICES_MS.map { it.toString() to liveFormatTimeoutLabel(it) },
+            selected = liveFormatAttemptMs.toString(),
+            onSelect = { value -> vm.setLiveFormatAttemptMs(value.toInt()); dialog = Dialog.NONE },
             onDismiss = { dialog = Dialog.NONE },
         )
         Dialog.LIVE_PREROLL_SOURCES -> PickerDialog(
@@ -1886,6 +1912,7 @@ private fun dialogForQuickKey(key: String): Dialog? = when (key) {
     "vp_preroll" -> Dialog.LIVE_PREROLL
     "vp_reopen_interval" -> Dialog.CHANNEL_REOPEN_INTERVAL
     "vp_tune_timeout" -> Dialog.LIVE_TUNE_TIMEOUT
+    "vp_hls_only" -> Dialog.LIVE_INITIAL_FORMAT
     "vp_preroll_sources" -> Dialog.LIVE_PREROLL_SOURCES
     "vp_audio_lang" -> Dialog.AUDIO_LANG
     "vp_audio_output_route" -> Dialog.AUDIO_OUTPUT_ROUTE
@@ -1899,7 +1926,7 @@ private fun dialogForQuickKey(key: String): Dialog? = when (key) {
     else -> null
 }
 
-private enum class Dialog { NONE, TLS, TLS_SOURCES, TLS_SOURCE, LOCAL_TIMESHIFT_RESUME, CHANNEL_PLAYBACK, LIVE_ENGINE, LIVE_ENGINE_SOURCES, LIVE_ENGINE_SOURCE, LIVE_LATENCY_SOURCES, LIVE_LATENCY_SOURCE, LIVE_LATENCY_CUSTOM_SOURCE, LIVE_RESERVE, LIVE_RESERVE_CUSTOM, LIVE_RESERVE_SOURCES, LIVE_RESERVE_SOURCE, LIVE_RESERVE_CUSTOM_SOURCE, VOD_ENGINE, ZOOM, RESET_SAVED_ZOOM, RESET_SAVED_AUDIO_DELAY, SEEK_STEP, LIVE_REWIND_STEP, SUB_STYLE, SUB_LANG, AUDIO_LANG, AUDIO_SYNC, AUDIO_OUTPUT_ROUTE, AUDIO_OUTPUT_DELAYS, RESUME, LIVE_LATENCY, LIVE_CUSTOM, LIVE_PREROLL, CHANNEL_REOPEN_INTERVAL, LIVE_TUNE_TIMEOUT, LIVE_PREROLL_SOURCES, LIVE_PREROLL_SOURCE, EXTERNAL_PLAYER, RESET_PINS, AFR_WARNING, AFR_PAUSE, LIVE_PREVIEW_PANEL, MINI_PLAYER }
+private enum class Dialog { NONE, TLS, TLS_SOURCES, TLS_SOURCE, LOCAL_TIMESHIFT_RESUME, CHANNEL_PLAYBACK, LIVE_ENGINE, LIVE_ENGINE_SOURCES, LIVE_ENGINE_SOURCE, LIVE_LATENCY_SOURCES, LIVE_LATENCY_SOURCE, LIVE_LATENCY_CUSTOM_SOURCE, LIVE_RESERVE, LIVE_RESERVE_CUSTOM, LIVE_RESERVE_SOURCES, LIVE_RESERVE_SOURCE, LIVE_RESERVE_CUSTOM_SOURCE, VOD_ENGINE, ZOOM, RESET_SAVED_ZOOM, RESET_SAVED_AUDIO_DELAY, SEEK_STEP, LIVE_REWIND_STEP, SUB_STYLE, SUB_LANG, AUDIO_LANG, AUDIO_SYNC, AUDIO_OUTPUT_ROUTE, AUDIO_OUTPUT_DELAYS, RESUME, LIVE_LATENCY, LIVE_CUSTOM, LIVE_PREROLL, CHANNEL_REOPEN_INTERVAL, LIVE_TUNE_TIMEOUT, LIVE_INITIAL_FORMAT, LIVE_FORMAT_TIMEOUT, LIVE_PREROLL_SOURCES, LIVE_PREROLL_SOURCE, EXTERNAL_PLAYER, RESET_PINS, AFR_WARNING, AFR_PAUSE, LIVE_PREVIEW_PANEL, MINI_PLAYER }
 
 /**
  * Label for one engine preference — "ExoPlayer, then mpv", "mpv only", and so on.
@@ -1917,6 +1944,36 @@ internal fun engineLabel(preference: EnginePreference): String {
         EnginePreference.MPV_FIRST -> stringResource(CoreR.string.settings_engine_order, mpv, exo)
         EnginePreference.EXO_ONLY -> stringResource(CoreR.string.settings_engine_only, exo)
         EnginePreference.MPV_ONLY -> stringResource(CoreR.string.settings_engine_only, mpv)
+    }
+}
+
+@Composable
+internal fun initialFormatLabel(mode: LiveInitialFormat): String = stringResource(when (mode) {
+    LiveInitialFormat.TS_FIRST -> R.string.settings_live_ts_first
+    LiveInitialFormat.HLS_FIRST -> R.string.settings_live_hls_first
+    LiveInitialFormat.HLS_ONLY -> R.string.settings_live_hls_strict
+})
+
+@Composable
+private fun initialFormatDescription(mode: LiveInitialFormat, milliseconds: Int): String =
+    stringResource(
+        when (mode) {
+            LiveInitialFormat.TS_FIRST -> R.string.settings_live_ts_first_desc
+            LiveInitialFormat.HLS_FIRST -> R.string.settings_live_hls_first_desc
+            LiveInitialFormat.HLS_ONLY -> R.string.settings_live_hls_strict_desc
+        },
+        liveFormatTimeoutLabel(milliseconds),
+    )
+
+@Composable
+private fun liveFormatTimeoutLabel(milliseconds: Int): String = when {
+    milliseconds == 0 -> stringResource(R.string.settings_live_format_attempt_player_default)
+    milliseconds < 1_000 -> stringResource(CoreR.string.settings_channel_ms, milliseconds)
+    milliseconds % 1_000 == 0 -> stringResource(R.string.settings_live_format_attempt_seconds, milliseconds / 1_000)
+    else -> {
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+        val seconds = tv.own.owntv.ui.format.OneDecimalFormatter.format(milliseconds / 1_000.0, locale)
+        stringResource(R.string.settings_live_format_attempt_decimal_seconds, seconds)
     }
 }
 

@@ -703,9 +703,6 @@ fun SettingsScreen(
             focus = rowFocus.getValue(SettingsTab.DNS),
             onClick = { open(SettingsTab.DNS) },
         ),
-        // Plan Z — the whole "Data" group is gone. Backup and Local sync are places, not preferences,
-        // and are More rows now; Clear history moved onto the History screen it acts on; the download
-        // folder moved to the Downloads screen. With all four gone the group had nothing left in it.
         RootRow("session_diagnostics", TileTone.SECONDARY, OwnTVIcon.INFO,
             title = stringResource(R.string.playback_session_title), desc = stringResource(R.string.playback_session_hint),
             focus = sessionDiagnosticsFocus,
@@ -739,7 +736,7 @@ fun SettingsScreen(
         ),
         RootRow(
             "update_startup", TileTone.SECONDARY, OwnTVIcon.REFRESH,
-            title = stringResource(CoreR.string.settings_update_startup), desc = stringResource(CoreR.string.settings_update_startup_description),
+            title = stringResource(R.string.app_update_automatic_title), desc = stringResource(R.string.app_update_automatic_description),
             chip = if (updateCheckOnStart) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off),
             chipTone = if (updateCheckOnStart) TileTone.PRIMARY else TileTone.SECONDARY,
             onClick = { settingsVm.setUpdateCheckOnStart(!updateCheckOnStart) },
@@ -953,9 +950,6 @@ fun SettingsScreen(
         SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_guide_width), stringResource(CoreR.string.settings_search_keywords_guide_width), OwnTVIcon.EPG, TileTone.PRIMARY,
             chip = if (guideWidthCustom) stringResource(CoreR.string.settings_live_latency_custom) else stringResource(CoreR.string.settings_subtitle_default), chipTone = if (guideWidthCustom) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.GUIDE_WIDTH) },
         SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_browsing_lists), stringResource(CoreR.string.settings_search_keywords_browsing), OwnTVIcon.LIST_GRID, TileTone.PRIMARY) { saveScroll(); dialogReturn = browsingRowFocus; showBrowsing = true },
-            // Plan Z — no entries for the download folder, Backup, Local sync or Clear history. They
-            // are not in Settings any more, and a result for something that is not here is a lie
-            // about where it lives. The no-results state deliberately says nothing else either.
             SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_theme), stringResource(CoreR.string.settings_search_keywords_theme), OwnTVIcon.THEME, TileTone.PRIMARY,
                 chip = themeLabel(themeMode)) { saveScroll(); dialogReturn = searchFieldFocus; showTheme = true },
             SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_accent), stringResource(CoreR.string.settings_search_keywords_accent), OwnTVIcon.PALETTE, TileTone.SECONDARY,
@@ -1015,7 +1009,7 @@ fun SettingsScreen(
                 chip = startupLabel(startupMode)) { saveScroll(); dialogReturn = searchFieldFocus; showStartup = true },
             SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(CoreR.string.settings_version_updates), stringResource(CoreR.string.settings_search_keywords_updates), OwnTVIcon.REFRESH, TileTone.PRIMARY,
                 chip = "v${tv.own.owntv.BuildConfig.VERSION_NAME}") { saveScroll(); dialogReturn = searchFieldFocus; showUpdate = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(CoreR.string.settings_update_startup), stringResource(CoreR.string.settings_search_keywords_update_auto), OwnTVIcon.REFRESH, TileTone.SECONDARY,
+            SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(R.string.app_update_automatic_title), stringResource(CoreR.string.settings_search_keywords_update_auto), OwnTVIcon.REFRESH, TileTone.SECONDARY,
                 chip = if (updateCheckOnStart) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = if (updateCheckOnStart) TileTone.PRIMARY else TileTone.SECONDARY, showChevron = false) { settingsVm.setUpdateCheckOnStart(!updateCheckOnStart) },
         )
         // Rows that already have a bespoke entry above. Those are richer than a generic one — they flip
@@ -1346,9 +1340,7 @@ fun SettingsScreen(
     if (showSessionDiagnostics) PlaybackErrorLogDialog(onDismiss = { showSessionDiagnostics = false })
 
     if (showUpdate) {
-        tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showUpdate = false }) {
-            AboutDialog(onDismiss = { showUpdate = false })
-        }
+        AboutDialog(onDismiss = { showUpdate = false })
     }
     if (showCatchupSourceClock) {
         tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = { showCatchupSourceClock = false }) {
@@ -1679,7 +1671,7 @@ private fun themeLabel(mode: ThemeMode): String = stringResource(
 @Composable
 private fun startupLabel(mode: tv.own.owntv.core.settings.StartupMode): String = stringResource(
     when (mode) {
-        tv.own.owntv.core.settings.StartupMode.HOME -> CoreR.string.settings_startup_home
+        tv.own.owntv.core.settings.StartupMode.HOME -> CoreR.string.common_nav_live_tv
         tv.own.owntv.core.settings.StartupMode.LAST_CHANNEL -> CoreR.string.settings_startup_last_channel
         tv.own.owntv.core.settings.StartupMode.FAVORITES -> CoreR.string.settings_startup_favorites
         tv.own.owntv.core.settings.StartupMode.SPECIFIC_CHANNEL -> CoreR.string.settings_startup_specific_channel
@@ -2007,7 +1999,9 @@ private fun FocusHighlightDialog(
 /** Installed version and update controls share the same screen from Settings and More. */
 @Composable
 internal fun AboutDialog(onDismiss: () -> Unit) {
-    UpdateDialog(onDismiss = onDismiss, versionSettings = true)
+    tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = onDismiss, fontScale = 1f) {
+        UpdateDialog(onDismiss = onDismiss)
+    }
 }
 
 /**
@@ -2260,66 +2254,6 @@ internal fun LivePreviewPanelHiddenDialog(onDismiss: () -> Unit) {
                     onClick = onDismiss,
                     modifier = Modifier.focusRequester(focus),
                 )
-            }
-        }
-    }
-}
-
-/** Stable, non-display choices for the history picker. */
-private enum class HistoryScope(val type: tv.own.owntv.core.model.MediaType?, val labelRes: Int) {
-    LIVE(tv.own.owntv.core.model.MediaType.LIVE, CoreR.string.settings_history_live),
-    MOVIES(tv.own.owntv.core.model.MediaType.MOVIE, CoreR.string.settings_history_movies),
-    SERIES(tv.own.owntv.core.model.MediaType.SERIES, CoreR.string.settings_history_series),
-    ALL(null, CoreR.string.settings_history_all),
-}
-
-/**
- * Pick what watch history to clear: everything, or just Live TV / Movies / Series. Over a dimmed scrim;
- * Cancel is focused first so a stray OK doesn't wipe anything. [onClear] gets null for "all".
- */
-@Composable
-internal fun ClearHistoryDialog(
-    onClear: (tv.own.owntv.core.model.MediaType?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = OwnTVTheme.colors
-    var pending by remember { mutableStateOf<HistoryScope?>(null) }
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(pending) { runCatching { firstFocus.requestFocus() } }
-    BackHandler { if (pending != null) pending = null else onDismiss() }
-    Box(
-        modifier = Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier.dialogPanel(width = 460.dp, padding = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val p = pending
-            if (p == null) {
-                Text(stringResource(CoreR.string.settings_clear_history), style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    stringResource(CoreR.string.settings_choose_history),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(20.dp))
-                OwnTVButton(stringResource(CoreR.string.common_cancel), onClick = onDismiss, style = OwnTVButtonStyle.SECONDARY, modifier = Modifier.fillMaxWidth().focusRequester(firstFocus))
-                Spacer(Modifier.height(10.dp))
-                OwnTVButton(stringResource(CoreR.string.settings_history_live), onClick = { pending = HistoryScope.LIVE }, style = OwnTVButtonStyle.SECONDARY, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Spacer(Modifier.height(8.dp))
-                Spacer(Modifier.height(8.dp))
-                OwnTVButton(stringResource(CoreR.string.settings_all_history), onClick = { pending = HistoryScope.ALL }, modifier = Modifier.fillMaxWidth())
-            } else {
-                Text(stringResource(CoreR.string.settings_clear_history_confirm, stringResource(p.labelRes)), style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(CoreR.string.settings_cannot_undo), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(24.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    OwnTVButton(stringResource(CoreR.string.settings_no), onClick = { pending = null }, style = OwnTVButtonStyle.SECONDARY, modifier = Modifier.focusRequester(firstFocus))
-                    OwnTVButton(stringResource(CoreR.string.settings_yes_clear), onClick = { onClear(p.type) })
-                }
             }
         }
     }

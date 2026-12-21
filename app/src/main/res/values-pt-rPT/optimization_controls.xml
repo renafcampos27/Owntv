@@ -79,6 +79,6 @@
     <string name="catchup_format_ts">TS</string>
     <string name="catchup_format_hls">HLS</string>
     <string name="settings_channel_reopen_interval">Intervalo para reabrir o mesmo canal</string>
-    <string name="settings_channel_reopen_interval_description">Aguarda apenas o tempo restante desde a saída desse canal. Canais novos abrem sem esta espera. Predefinido: 20 segundos; ajustável entre 10 e 50. Esta espera não conta para o prazo de abertura.</string>
+    <string name="settings_channel_reopen_interval_description">Espera opcional após o fornecedor recusar a reabertura de um canal recente. Desativada por defeito. A espera pedida pelo servidor continua a aplicar-se.</string>
     <string name="stream_info_scroll_hint">↑ / ↓ Mais informação · Voltar: fechar</string>
 </resources>

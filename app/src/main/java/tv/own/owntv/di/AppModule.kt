@@ -42,7 +42,7 @@ import tv.own.owntv.features.shell.ShellViewModel
  * reordering is safe and a missing binding fails immediately, naming the type.
  */
 val appModule = module {
-    single { tv.own.owntv.ui.images.createChannelLogoRepository(get(), get()) }
+    single { tv.own.owntv.ui.images.createChannelLogoRepository(get(), get(), get()) }
     single<tv.own.owntv.core.backup.BackupAppSettings> {
         tv.own.owntv.features.settings.TvBackupAppSettings(get<android.content.Context>())
     }
@@ -104,10 +104,7 @@ val appModule = module {
     // Activity-scoped session state for the profile gate (configuration-only retention, no saved
     // state — see ProfileGateSessionViewModel).
     viewModelOf(::ProfileGateSessionViewModel)
-    // 24 constructor parameters — past the highest arity Koin's `*Of` DSL generates, so this one
-    // binding stays explicit. Named arguments give it the same guarantee viewModelOf gives the rest:
-    // reordering the constructor is safe, and adding a parameter is a compile error here, not a
-    // silently mis-wired dependency at runtime.
+    // Named arguments keep this large SettingsViewModel binding checked at compile time.
     viewModel {
         SettingsViewModel(
             profileDao = get(),
@@ -120,7 +117,6 @@ val appModule = module {
             categoryDao = get(),
             customizationStore = get(),
             navVisibility = get(),
-            userDataWriter = get(),
             epgRepository = get(),
             epgSourceStore = get(),
             launcherIntegrationRepository = get(),

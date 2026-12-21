@@ -4,6 +4,8 @@ import tv.own.owntv.ui.components.displayText // PlayerFailureReason.displayText
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import tv.own.owntv.core.R as CoreR
+import tv.own.owntv.R
+import tv.own.owntv.core.settings.ChannelStreamFormat
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -33,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -53,11 +56,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import tv.own.owntv.core.i18n.HorizontalDirection
 import tv.own.owntv.core.i18n.horizontalDirection
 import tv.own.owntv.core.settings.RemoteShortcutAction
-import tv.own.owntv.core.settings.RemoteShortcutPress
 import tv.own.owntv.ui.components.LocalRemoteShortcuts
 import tv.own.owntv.ui.components.OwnTVButton
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVSpinner
+import tv.own.owntv.ui.components.RemoteShortcutPressTracker
+import tv.own.owntv.ui.components.shortcutKey
 import tv.own.owntv.ui.theme.LocalActionSurface
 import tv.own.owntv.ui.theme.gradientWash
 
@@ -117,7 +121,7 @@ private const val PLAYER_SHORTCUT_LONG_PRESS_MS = 600L
 private const val TRACK_POLL_MS = 300L
 private const val TRACK_POLL_TRIES = 20
 
-internal enum class HudDialog { NONE, AUDIO, SUBS, SPEED, ZOOM, SUB_TIMING, JUMP_BACK, CONTEXT }
+internal enum class HudDialog { NONE, AUDIO, SUBS, SPEED, ZOOM, SUB_TIMING, JUMP_BACK, CONTEXT, LIVE_FORMAT }
 
 /** What the top-left channel OSD shows for direct tune: the digits being typed, the channel a number
  *  resolved to, or a failure message. All three render as the same card as the channel OSD. */
@@ -135,7 +139,12 @@ fun PlayerHud(
     tvAvoChannelName: String? = null,
     channelIntro: (@Composable () -> Unit)? = null,
     recentChannelWaitSeconds: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+    waitingForRecentChannel: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
+    selectingLiveEngine: Boolean = false,
+    silentFormatOpening: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
     openingChannel: kotlinx.coroutines.flow.StateFlow<tv.own.owntv.core.database.entity.ChannelEntity?>? = null,
+    requestedLiveFormat: kotlinx.coroutines.flow.StateFlow<ChannelStreamFormat?>? = null,
+    onChooseLiveFormat: ((ChannelStreamFormat) -> Unit)? = null,
     onPip: (() -> Unit)? = null,
     // Switch to audio-only mode (stops video decode, surfaces the top-bar now-playing bar). Null hides it.
     onAudioMode: (() -> Unit)? = null,
@@ -216,7 +225,8 @@ fun PlayerHud(
     if (tvAvoMode && !visibility.controlsVisible) {
         TvAvoPlayerHud(player, onBack, tvAvoChannelName, directTuneContextKey,
             onChannelUp, onChannelDown, liveEpgCard, recentChannelWaitSeconds, inert, modifier,
-            visibility = visibility, compactInformation = channelIntro)
+            visibility = visibility, compactInformation = channelIntro, waitingForRecentChannel = waitingForRecentChannel,
+            selectingLiveEngine = selectingLiveEngine, silentFormatOpening = silentFormatOpening)
         return
     }
 
@@ -232,7 +242,11 @@ fun PlayerHud(
     val buffering by player.buffering.collectAsStateWithLifecycle()
     val opening = openingChannel?.collectAsStateWithLifecycle()?.value
     val reopenWait by (recentChannelWaitSeconds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsStateWithLifecycle()
-    val error by player.error.collectAsStateWithLifecycle()
+    val reopenPending = waitingForRecentChannel?.collectAsStateWithLifecycle()?.value == true
+    val openingPending = selectingLiveEngine || reopenPending
+    val silentOpening = silentFormatOpening?.collectAsStateWithLifecycle()?.value == true
+    val engineError by player.error.collectAsStateWithLifecycle()
+    val error = engineError.takeUnless { openingPending }
     val errorInfo by player.errorInfo.collectAsStateWithLifecycle()
     val providerBackOff by player.providerBackOff.collectAsStateWithLifecycle()
     val nav by player.nav.collectAsStateWithLifecycle()
@@ -258,6 +272,14 @@ fun PlayerHud(
     var dialog by remember { mutableStateOf(HudDialog.NONE) }
     val playFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
+    val waitingFormatFocus = remember { FocusRequester() }
+    val requestedFormat = requestedLiveFormat?.collectAsStateWithLifecycle()?.value
+    val liveFormat = requestedFormat ?: (player as? LivePreviewEngine)?.takeIf { it.currentUrl != null }?.let {
+        if (it.isHlsStream) ChannelStreamFormat.HLS else ChannelStreamFormat.TS
+    }
+    val formatLabel = liveFormat?.let { stringResource(if (it == ChannelStreamFormat.TS) R.string.player_live_format_ts else R.string.player_live_format_hls) }
+    val formatButtonLabel = if (formatLabel != null) stringResource(R.string.player_live_format_chip, formatLabel)
+        else stringResource(R.string.player_live_format)
     val catchFocus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
 
@@ -277,8 +299,7 @@ fun PlayerHud(
     val reportContext = androidx.compose.ui.platform.LocalContext.current
     var wakeTick by remember { mutableIntStateOf(0) }
 
-    var hiddenOkDownAt by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(directTuneContextKey, inert) { hiddenOkDownAt = null }
+    val hiddenOkPresses = remember { RemoteShortcutPressTracker(PLAYER_SHORTCUT_LONG_PRESS_MS) }
     val forceShow = error != null || dialog != HudDialog.NONE
 
     // First Back hides the controls (instead of leaving the channel); with the controls already hidden
@@ -316,13 +337,11 @@ fun PlayerHud(
     var tuneOsdTick by remember { mutableIntStateOf(0) }
 
     val digitsActive = digitBuffer.isNotEmpty()
-    val heldDigitKeys = remember { mutableSetOf<Key>() }
 
     val cancelDirectTune: () -> Unit = {
         digitBuffer = ""
         submissionRequest = null
         tuneOsd = null
-        heldDigitKeys.clear()
         submissionTick++
         tuneOsdTick++
     }
@@ -353,10 +372,6 @@ fun PlayerHud(
             onTuneToNumber?.invoke(num)
         } finally {
             lookupInFlight = false
-            // A KeyUp can be lost when focus or the window changes mid-entry (dialog, PiP, app switch),
-            // which would strand that digit in the held set and make the key dead until the next KeyUp.
-            // A completed submission ends the entry, so no held state can legitimately survive it.
-            heldDigitKeys.clear()
         }
         tuneOsd = when (result) {
             is DirectTuneResult.Found -> TuneOsd.Tuned(result.channel)
@@ -392,13 +407,14 @@ fun PlayerHud(
     // Cancellation triggers (CH+/-, D-pad, overlay open, HUD dialog open).
     LaunchedEffect(inert) { if (inert) cancelDirectTune() }
     LaunchedEffect(dialog) { if (dialog != HudDialog.NONE) cancelDirectTune() }
+    LaunchedEffect(directTuneContextKey) { if (dialog == HudDialog.LIVE_FORMAT) dialog = HudDialog.NONE }
     // Channel-key cleanup: narrow to pending entry state only. Do not clear timed result feedback
     // from a successful tune that changed the playing channel.
     LaunchedEffect(directTuneContextKey) {
+        hiddenOkPresses.cancel()
         if (digitBuffer.isNotEmpty() || submissionRequest != null) {
             digitBuffer = ""
             submissionRequest = null
-            heldDigitKeys.clear()
             submissionTick++
             // Abandoned digits have no timer of their own — drop the card with the entry it belonged to.
             if (tuneOsd is TuneOsd.Entry) tuneOsd = null
@@ -411,8 +427,8 @@ fun PlayerHud(
     val hudScope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(forceShow, visibility) { if (forceShow) controlsVisible = true }
-    LaunchedEffect(visibility, visibility.informationVisible, playbackRequested, buffering, reopenWait, error, inert) {
-        if (visibility.informationVisible && playbackRequested && !buffering && reopenWait == 0 && error == null && !inert) {
+    LaunchedEffect(visibility, visibility.informationVisible, playbackRequested, buffering, openingPending, error, inert) {
+        if (visibility.informationVisible && playbackRequested && !buffering && !openingPending && error == null && !inert) {
             delay(4500)
             visibility.hideInformation()
         }
@@ -427,13 +443,18 @@ fun PlayerHud(
         // Don't auto-hide under an overlay — hiding is what triggers the catch-all focus grab below.
         if (controlsVisible && !forceShow && !inert && (!tvAvoMode || !showInfo)) { delay(4500); controlsVisible = false }
     }
-    LaunchedEffect(controlsVisible, error, dialog, inert, showNextCard, showInfo) {
+    LaunchedEffect(controlsVisible, openingPending, error, dialog, inert, showNextCard, showInfo, onChooseLiveFormat != null) {
         // Never steal focus while a dialog is open (its rows own it) or while a shell overlay is up
         // (inert — the overlay owns the D-pad); when either closes this re-runs and hands focus back.
         if (dialog != HudDialog.NONE || inert || showInfo) return@LaunchedEffect
         // The next-episode countdown card owns focus while it's up so Play now / Cancel are reachable.
         if (showNextCard) { runCatching { nextFocus.requestFocus() }; return@LaunchedEffect }
-        val target = if (!controlsVisible) catchFocus else if (error != null) retryFocus else playFocus
+        val target = when {
+            !controlsVisible -> catchFocus
+            openingPending -> if (onChooseLiveFormat != null) waitingFormatFocus else catchFocus
+            error != null -> retryFocus
+            else -> playFocus
+        }
         repeat(4) {
             androidx.compose.runtime.withFrameNanos { }
             if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
@@ -443,8 +464,23 @@ fun PlayerHud(
     // The player sits over opaque video (never a glass surface — see Glass.kt), so its HUD buttons
     // stay flat regardless of glass mode: opt out of the DIALOGS default explicitly.
     val remoteShortcuts = LocalRemoteShortcuts.current
-    var shortcutKeyCode by remember { mutableIntStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
-    var shortcutPressedAt by remember { mutableStateOf(0L) }
+    val shortcutsAvailable = remoteShortcuts.enabled && !inert && dialog == HudDialog.NONE && !digitsActive
+    val hiddenOkAvailable = !inert && dialog == HudDialog.NONE && !showInfo && !digitsActive
+    val shortcutPresses = remember(remoteShortcuts.bindings) {
+        RemoteShortcutPressTracker(PLAYER_SHORTCUT_LONG_PRESS_MS)
+    }
+    val windowInfo = LocalWindowInfo.current
+    LaunchedEffect(windowInfo, shortcutPresses, shortcutsAvailable, hiddenOkAvailable) {
+        if (!shortcutsAvailable) shortcutPresses.cancel()
+        if (!hiddenOkAvailable) hiddenOkPresses.cancel()
+        if (!shortcutsAvailable && !hiddenOkAvailable) return@LaunchedEffect
+        snapshotFlow { windowInfo.isWindowFocused }.collect { focused ->
+            if (!focused) {
+                shortcutPresses.cancel()
+                hiddenOkPresses.cancel()
+            }
+        }
+    }
     val dispatchPlayerShortcut: (RemoteShortcutAction) -> Unit = { action ->
         when (action) {
             RemoteShortcutAction.OPEN_SUBTITLE_CONTROLS -> { controlsVisible = true; dialog = HudDialog.SUBS }
@@ -460,6 +496,8 @@ fun PlayerHud(
 
 
             .onPreviewKeyEvent { e ->
+            val native = e.nativeKeyEvent
+            val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
             // ---- Direct-tune digit capture (before the existing KeyDown guard) ----
             // Number keys are consumed globally here, HUD visible or not: on a TV remote a digit press
             // during live playback can only mean "tune to this channel", and swallowing both KeyDown and
@@ -469,11 +507,11 @@ fun PlayerHud(
                 val digit = keyToDigit(e.key)
                 if (digit != null) {
                     if (e.type == KeyEventType.KeyUp) {
-                        heldDigitKeys.remove(e.key)
                         return@onPreviewKeyEvent true
                     }
                     if (e.type == KeyEventType.KeyDown) {
-                        if (lookupInFlight || !heldDigitKeys.add(e.key)) {
+                        // Android marks repeats even when the previous release was lost.
+                        if (lookupInFlight || native.repeatCount != 0) {
                             return@onPreviewKeyEvent true
                         }
                         val enteredDigits = digitBuffer + digit
@@ -490,12 +528,12 @@ fun PlayerHud(
                     }
                 }
                 // Enter/Center/NumpadEnter: submit immediately while digits are pending.
-                if (e.type == KeyEventType.KeyDown && !lookupInFlight && digitsActive &&
-                    (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)
-                ) {
-                    val num = digitBuffer.toIntOrNull()
-                    digitBuffer = ""
-                    if (num != null) { submissionRequest = num; submissionTick++ }
+                if (isOk && e.type == KeyEventType.KeyDown && !lookupInFlight && digitsActive) {
+                    if (native.repeatCount == 0) {
+                        val num = digitBuffer.toIntOrNull()
+                        digitBuffer = ""
+                        if (num != null) { submissionRequest = num; submissionTick++ }
+                    }
                     return@onPreviewKeyEvent true
                 }
             }
@@ -511,10 +549,10 @@ fun PlayerHud(
             if (showInfo && player is LivePreviewEngine && e.key == Key.DirectionRight) return@onPreviewKeyEvent false
             // Configured player shortcuts run inside this original, stable preview handler. Direct
             // tune above has first priority, so number keys keep changing live channels fullscreen.
-            if (remoteShortcuts.enabled && !inert && dialog == HudDialog.NONE && !digitsActive) {
-                val keyCode = e.nativeKeyEvent.keyCode
+            if (shortcutsAvailable && windowInfo.isWindowFocused) {
+                val key = native
                 val keyBindings = remoteShortcuts.bindings.filter {
-                    it.keyCode == keyCode &&
+                    it.keyCode == key.keyCode &&
                         it.action != RemoteShortcutAction.PAGE_TOWARD_FIRST &&
                         it.action != RemoteShortcutAction.PAGE_TOWARD_LAST &&
                         it.action != RemoteShortcutAction.JUMP_TO_FIRST &&
@@ -523,26 +561,20 @@ fun PlayerHud(
                 if (keyBindings.isNotEmpty()) {
                     when (e.type) {
                         KeyEventType.KeyDown -> {
-                            if (shortcutKeyCode != keyCode) {
-                                shortcutKeyCode = keyCode
-                                shortcutPressedAt = e.nativeKeyEvent.eventTime
-                            }
+                            shortcutPresses.press(key.shortcutKey, key.eventTime)
                             return@onPreviewKeyEvent true
                         }
-                        KeyEventType.KeyUp -> if (shortcutKeyCode == keyCode) {
-                            val heldLong = e.nativeKeyEvent.eventTime - shortcutPressedAt >= PLAYER_SHORTCUT_LONG_PRESS_MS
-                            val binding = if (heldLong) {
-                                keyBindings.firstOrNull { it.press == RemoteShortcutPress.LONG }
-                                    ?: keyBindings.firstOrNull { it.press == RemoteShortcutPress.SHORT }
-                            } else {
-                                keyBindings.firstOrNull { it.press == RemoteShortcutPress.SHORT }
+                        KeyEventType.KeyUp -> {
+                            val release = shortcutPresses.release(key.shortcutKey, key.eventTime, key.isCanceled)
+                            if (release != null) {
+                                release.bindingIn(keyBindings)?.let { dispatchPlayerShortcut(it.action) }
+                                return@onPreviewKeyEvent true
                             }
-                            shortcutKeyCode = android.view.KeyEvent.KEYCODE_UNKNOWN
-                            binding?.let { dispatchPlayerShortcut(it.action) }
-                            return@onPreviewKeyEvent true
                         }
                     }
                 }
+            } else {
+                shortcutPresses.cancel()
             }
             // ---- Existing key handling (unchanged, but skip for digit KeyUp already consumed above) ----
             if (onOpenGuide != null && dialog == HudDialog.NONE && e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) {
@@ -550,19 +582,30 @@ fun PlayerHud(
                 return@onPreviewKeyEvent true
             }
             // Hidden HUD owns the complete OK gesture, so its release cannot click a newly shown control.
-            if (!inert && dialog == HudDialog.NONE && !showInfo && !digitsActive &&
-                (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) &&
-                (!controlsVisible || hiddenOkDownAt != null)) {
-                if (e.type == KeyEventType.KeyDown && hiddenOkDownAt == null) hiddenOkDownAt = e.nativeKeyEvent.eventTime
-                if (e.type == KeyEventType.KeyUp) {
-                    val started = hiddenOkDownAt
-                    hiddenOkDownAt = null
-                    if (started != null && !e.nativeKeyEvent.isCanceled) {
-                        controlsVisible = true
-                        if (e.nativeKeyEvent.eventTime - started >= PLAYER_SHORTCUT_LONG_PRESS_MS) dialog = HudDialog.CONTEXT
+            if (isOk) {
+                val key = native.shortcutKey
+                val canUseHiddenOk = hiddenOkAvailable && windowInfo.isWindowFocused
+                val canStart = canUseHiddenOk && !controlsVisible
+                if (canStart || hiddenOkPresses.owns(key)) {
+                    when (e.type) {
+                        KeyEventType.KeyDown -> if (canStart && native.repeatCount == 0) {
+                            hiddenOkPresses.press(key, native.eventTime)
+                        }
+                        KeyEventType.KeyUp -> {
+                            when (hiddenOkPresses.release(key, native.eventTime, native.isCanceled || !canUseHiddenOk)) {
+                                RemoteShortcutPressTracker.Release.SHORT -> controlsVisible = true
+                                RemoteShortcutPressTracker.Release.LONG -> {
+                                    controlsVisible = true
+                                    if (!openingPending) dialog = HudDialog.CONTEXT
+                                }
+                                else -> Unit
+                            }
+                        }
+                        else -> Unit
                     }
+                    return@onPreviewKeyEvent true
                 }
-                return@onPreviewKeyEvent true
+                if (e.type == KeyEventType.KeyDown && native.repeatCount == 0) hiddenOkPresses.cancel()
             }
             if (inert || dialog != HudDialog.NONE || showInfo) return@onPreviewKeyEvent false
             if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -579,8 +622,8 @@ fun PlayerHud(
                 // intended: CH-/Down from the first channel lands on the last, and vice versa.
                 canZap && e.key == Key.MediaNext -> { zap(1); true }
                 canZap && e.key == Key.MediaPrevious -> { zap(-1); true }
-                canZap && (isLive || compactStart) && !controlsVisible && !showInfo && e.key == Key.DirectionUp -> { zap(1); true }
-                canZap && (isLive || compactStart) && !controlsVisible && !showInfo && e.key == Key.DirectionDown -> { zap(-1); true }
+                canZap && (isLive || compactStart) && (!controlsVisible || openingPending) && !showInfo && e.key == Key.DirectionUp -> { zap(1); true }
+                canZap && (isLive || compactStart) && (!controlsVisible || openingPending) && !showInfo && e.key == Key.DirectionDown -> { zap(-1); true }
                 // The category list lives at logical Start; history lives at logical End.
                 onOpenChannelList != null && !controlsVisible &&
                     e.key.horizontalDirection(layoutDirection) == HorizontalDirection.START -> { onOpenChannelList(); true }
@@ -593,7 +636,7 @@ fun PlayerHud(
             }
         },
     ) {
-        if (!controlsVisible && !showNextCard) {
+        if ((!controlsVisible || openingPending) && !showNextCard) {
             Box(
                 Modifier.fillMaxSize().focusRequester(catchFocus).focusable()
                     .onKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key != Key.Back) { controlsVisible = true; true } else false },
@@ -685,7 +728,7 @@ fun PlayerHud(
 
             // Hide the transport (play/seek/prev/next) and bottom bar while an error is up — the error
             // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
-            if (error == null) {
+            if (error == null && !openingPending) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     CenterControls(player, nav, playbackRequested, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus)
 
@@ -729,6 +772,7 @@ fun PlayerHud(
                     },
                     favorite = favorite, onToggleFavorite = onToggleFavorite,
                     onOpenDialog = { dialog = it }, onPip = onPip, onAudioMode = onAudioMode,
+                    liveFormatLabel = formatButtonLabel.takeIf { onChooseLiveFormat != null },
                     onRecordThis = onRecordThis, recordingThis = recordingThis, onBack = onBack,
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
@@ -775,9 +819,7 @@ fun PlayerHud(
             error != null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(CoreR.string.player_playback_error), style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Spacer(Modifier.height(8.dp))
-                error?.let {
-                    Text(it.displayText(), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), textAlign = TextAlign.Center)
-                }
+                Text(error.displayText(), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), textAlign = TextAlign.Center)
                 // Structured technical detail so a user can report the real cause without adb/logcat:
                 // plain reason → media spec (codec • resolution • decoder) → raw engine/codec line.
                 errorInfo?.let { info ->
@@ -797,14 +839,23 @@ fun PlayerHud(
                 // A playback failure cannot identify which recording owns a competing provider
                 // session. Keep retry independent of recording controls until that ownership is known.
                 Spacer(Modifier.height(18.dp))
-                OwnTVButton(stringResource(CoreR.string.common_retry), onClick = { player.retry() }, icon = OwnTVIcon.PLAY, modifier = Modifier.focusRequester(retryFocus))
+                OwnTVButton(stringResource(CoreR.string.common_retry), onClick = {
+                    if (!selectingLiveEngine && waitingForRecentChannel?.value != true) {
+                        if (onChooseLiveFormat != null && requestedFormat != null) onChooseLiveFormat(requestedFormat)
+                        else player.retry()
+                    }
+                }, icon = OwnTVIcon.PLAY, modifier = Modifier.focusRequester(retryFocus))
+                if (onChooseLiveFormat != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OwnTVButton(formatButtonLabel, onClick = { dialog = HudDialog.LIVE_FORMAT })
+                }
             }
             // A provider wait looks like loading, because that is what it is: the channel is queued behind
             // the panel's own countdown and the engine re-asks by itself. The line under the spinner says
             // why nothing is happening yet, so nobody reaches for Retry (or thinks the channel is dead).
-            buffering || reopenWait > 0 -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            (buffering || openingPending) && !silentOpening -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 OwnTVSpinner(sizeDp = 56)
-                if (reopenWait > 0) {
+                if (reopenPending && reopenWait > 0) {
                     Spacer(Modifier.height(14.dp))
                     Text(stringResource(tv.own.owntv.R.string.player_reopen_wait, reopenWait), color = Color.White)
                 } else if (providerBackOff != null) providerBackOff?.let { wait ->
@@ -826,12 +877,17 @@ fun PlayerHud(
                     val session = PlaybackSessionDiagnostics.state.collectAsStateWithLifecycle().value
                     val title = opening?.name
                         ?: player.currentMeta.collectAsStateWithLifecycle().value.title
-                    Text(if (title.isNullOrBlank()) stringResource(tv.own.owntv.R.string.player_loading_stream)
+                    Text(if (requestedFormat != null && formatLabel != null) stringResource(R.string.player_live_format_opening, formatLabel)
+                        else if (title.isNullOrBlank()) stringResource(tv.own.owntv.R.string.player_loading_stream)
                         else stringResource(if (opening != null && session.channelId == opening.id && session.sourceId == opening.sourceId &&
                             session.switchReason == PlaybackSessionDiagnostics.SwitchReason.ALTERNATIVE_VERSION)
                             tv.own.owntv.R.string.ui_alternative_channel else tv.own.owntv.R.string.ui_connecting_channel, title), color = Color.White)
                 }
             }
+        }
+        if (openingPending && controlsVisible && onChooseLiveFormat != null) {
+            OwnTVButton(stringResource(R.string.player_live_format), onClick = { dialog = HudDialog.LIVE_FORMAT },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp).focusRequester(waitingFormatFocus))
         }
     }
     } // CompositionLocalProvider
@@ -920,6 +976,20 @@ fun PlayerHud(
             onAudio = { dialog = HudDialog.AUDIO },
             onSubtitles = { dialog = HudDialog.SUBS },
             onInfo = { dialog = HudDialog.NONE; showInfo = true },
+        )
+        HudDialog.LIVE_FORMAT -> tv.own.owntv.features.settings.PickerDialog(
+            title = stringResource(R.string.player_live_format),
+            options = listOf(
+                ChannelStreamFormat.HLS.name to stringResource(R.string.player_live_format_hls),
+                ChannelStreamFormat.TS.name to stringResource(R.string.player_live_format_ts),
+            ),
+            selected = liveFormat?.name.orEmpty(),
+            onSelect = { value ->
+                dialog = HudDialog.NONE
+                val format = ChannelStreamFormat.valueOf(value)
+                if (format != liveFormat || openingPending || error != null) onChooseLiveFormat?.invoke(format)
+            },
+            onDismiss = { dialog = HudDialog.NONE },
         )
         HudDialog.NONE -> Unit
     }

@@ -7,6 +7,38 @@ import org.junit.Test
 import tv.own.owntv.core.database.entity.ChannelEntity
 
 class ChannelAlternativesTest {
+    @Test fun reopenedVersionUsesTheEngineDeadlineBeforeSwitching() = kotlinx.coroutines.test.runTest {
+        val attempts = mutableListOf<Int>()
+        val retryOutcome = CompletableDeferred<Boolean>()
+        val recovery = async {
+            tryChannelAlternatives(1, { listOf(2) }, timeoutMs = 1,
+                attempt = { candidate ->
+                    attempts += candidate
+                    if (candidate == 1) retryOutcome.await() else true
+                },
+                failed = {}, switching = {}, initialUsesEngineDeadline = true)
+        }
+        delay(2)
+        assertEquals(listOf(1), attempts)
+        retryOutcome.complete(false)
+        assertTrue(recovery.await())
+        assertEquals(listOf(1, 2), attempts)
+    }
+
+    @Test fun firstRefusalCancelsTheAttemptWithoutCheckingAlternatives() = runBlocking {
+        val signal = ChannelAttemptSignal()
+        val ticket = signal.begin(1, 1, 1)
+        val recovery = launch {
+            tryChannelAlternatives(1, { error("Unexpected alternative lookup") },
+                attempt = {
+                    awaitChannelAttempt(ticket, start = { signal.cancel() }, observeErrors = {})
+                },
+                failed = { error("Unexpected fallback") }, switching = {})
+        }
+        recovery.join()
+        assertTrue(recovery.isCancelled)
+    }
+
     @Test fun prebufferProgressReceivesFiniteOpeningAllowance() = runBlocking {
         val tried = mutableListOf<Int>()
         val result = tryChannelAlternatives(
@@ -49,10 +81,41 @@ class ChannelAlternativesTest {
             assertNotEquals(ChannelAlternatives.key(a), ChannelAlternatives.key(b))
         }
     }
-    @Test fun selectionComesFirstAndDuplicateNamesKeepSeparateStreams() {
+    @Test fun equivalentStreamsAreSkippedAndDuplicateNamesKeepSeparateStreams() = runBlocking {
         val initial = ch(1,"PT: Da Zone 1 HD")
-        val choices = ChannelAlternatives.ordered(initial, listOf(ch(2,"PT: Da Zone 1 Full HD"), ch(3,"PT: Da Zone 1 Full HD"), ch(4,"PT: Da Zone 1 Low"), ch(5,"PT: Da Zone 1 HD",source=2), ch(6,"PT: Da Zone 2 HD"), ch(7,"PT: Da Zone 1 HD",url=initial.streamUrl)))
-        assertEquals(listOf(1L,2L,3L,4L), choices.map { it.id })
+        val fullHd = ch(2, "PT: Da Zone 1 Full HD")
+        val otherFullHd = ch(3, fullHd.name)
+        val low = ch(4, "PT: Da Zone 1 Low")
+        val rows = listOf(low, fullHd, otherFullHd, ch(5, initial.name, source = 2), ch(6, "PT: Da Zone 2 HD"),
+            ch(7, initial.name, url = initial.streamUrl), ch(8, fullHd.name, url = fullHd.streamUrl))
+        val ordered = ChannelVersionPolicy.fallbackOrder(initial, rows,
+            tv.own.owntv.core.customize.SectionCustomizations(), explicitVersion = false)
+        val choices = distinctChannelFallbacks(initial, ordered) { repeated ->
+            assertEquals(setOf(1L, 2L, 7L, 8L), repeated.map { it.id }.toSet())
+            repeated.associate { it.id to ChannelFallbackPlayback(it.streamUrl) }
+        }
+        assertEquals(listOf(fullHd, otherFullHd, low), choices)
+    }
+
+    @Test fun sameUrlWithDifferentPlaybackSettingsRemainsAnAlternative() = runBlocking {
+        val initial = ch(1, "SIC Full HD")
+        val base = ChannelFallbackPlayback(initial.streamUrl)
+        val variations = listOf(
+            base.copy(options = tv.own.owntv.core.settings.ChannelPlaybackOptions(softwareAudio = true)),
+            base.copy(manualTs = true), base.copy(enginePin = true),
+            base.copy(headers = mapOf("Referer" to "https://example.invalid/")), base.copy(drm = "other"),
+            base.copy(manifest = "hls"), base.copy(directSource = "https://example.invalid/direct"),
+            base.copy(audioDelayMs = 120), base.copy(zoomMode = "FIT"),
+        )
+        val choices = variations.mapIndexed { index, _ -> ch(index + 2L, "SIC HD", url = initial.streamUrl) }
+        val keys = choices.map { it.id }.zip(variations).toMap() + (initial.id to base)
+        assertEquals(choices, distinctChannelFallbacks(initial, choices) { keys })
+        assertEquals(choices, distinctChannelFallbacks(initial, choices) { emptyMap() })
+    }
+
+    @Test fun distinctUrlsNeedNoPlaybackSettingsLookup() = runBlocking {
+        val choices = listOf(ch(2, "SIC HD"), ch(3, "SIC Low"))
+        assertEquals(choices, distinctChannelFallbacks(ch(1, "SIC Full HD"), choices) { error("Unexpected lookup") })
     }
     @Test fun successfulInitialChannelDoesNotLoadAlternatives() = runBlocking {
         assertTrue(tryChannelAlternatives(1, alternatives = { error("Unexpected lookup") }, attempt = { true }, failed = {}, switching = {}))

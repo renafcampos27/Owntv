@@ -8,12 +8,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.own.owntv.core.database.dao.ProfileDao
@@ -48,6 +52,7 @@ import tv.own.owntv.core.sync.work.CatalogSyncScheduler
 import tv.own.owntv.core.util.throttleLatest
 import tv.own.owntv.core.database.dao.resolveExistingProfileId
 import tv.own.owntv.core.launcher.LauncherIntegrationRepository
+import tv.own.owntv.core.settings.LiveInitialFormat
 import tv.own.owntv.core.settings.ChNavLimits
 import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.core.settings.PanelSection
@@ -72,7 +77,6 @@ class SettingsViewModel(
     private val categoryDao: tv.own.owntv.core.database.dao.CategoryDao,
     private val customizationStore: tv.own.owntv.core.customize.CustomizationStore,
     private val navVisibility: tv.own.owntv.core.nav.NavVisibility,
-    private val userDataWriter: tv.own.owntv.core.backup.UserDataWriter,
     private val epgRepository: tv.own.owntv.core.repository.EpgRepository,
     private val epgSourceStore: tv.own.owntv.core.epg.EpgSourceStore,
     private val launcherIntegrationRepository: LauncherIntegrationRepository,
@@ -124,11 +128,9 @@ class SettingsViewModel(
     /** TMDB API keys handed over from another device, so a 32-character key never has to be typed with the remote. */
     val remoteTmdbKeys get() = companion.tmdbKeys
     val remoteTmdbConfigs get() = companion.tmdbConfigs
-    val remoteOpenSubtitlesConfigs get() = companion.openSubtitlesConfigs
 
     fun startRemoteTmdbKeyListener(port: Int) = companion.startForTmdbKey(port)
     fun startRemoteTmdbConfigListener(port: Int) = companion.startForTmdbConfig(port)
-    fun startRemoteOpenSubtitlesConfigListener(port: Int) = companion.startForOpenSubtitlesConfig(port)
 
     // Semi-auto EPG: after a playlist import, if the playlist has a guide URL we offer to sync the EPG now
     // (instead of the old slow auto-sync). "Sync now" shows a live programme count, just like the import.
@@ -143,22 +145,6 @@ class SettingsViewModel(
 
     /** Skip (from the prompt) or acknowledge (after Done) — either way, close the EPG flow. */
     fun dismissPendingEpg() { pendingEpgSource = null; _epgSync.value = EpgSyncUi.Hidden }
-
-    /** Clear the active profile's watch history (the "recently watched" / continue rows). #26
-     *  [type] null = everything; otherwise just LIVE / MOVIE / SERIES. */
-    fun clearWatchHistory(type: tv.own.owntv.core.model.MediaType? = null) {
-        viewModelScope.launch {
-            val pid = settings.activeProfileId.first()
-            if (pid < 0) return@launch
-            // Home's Movies/Series continue-watching comes from the resume (progress) table, not
-            // history, and series progress is stored under EPISODE — so the resume rows go with it.
-            // Live has none to clear. All of that lives in userDataWriter, which also records each
-            // deletion so a local sync does not hand the cleared history straight back.
-            userDataWriter.clearHistory(pid, type)
-            // Rebuild the Android TV home cards so the cleared items also leave the system Continue Watching row.
-            runCatching { launcherIntegrationRepository.refreshProfile(pid) }
-        }
-    }
 
     /** Stored EPG programme count for a source — the row shows it as the EPG status.
      *  Throttled (C2): an EPG sync commits in batches; each batch would otherwise re-run a
@@ -195,43 +181,68 @@ class SettingsViewModel(
      * Subscription expiry per source id — the "Expires …" note in the Manage-sources row (Phase F).
      * Xtream reads `user_info.exp_date` from the panel; Stalker reads `account_info`/`get_profile`
      * (see core's `stalkerExpiryOf`). M3U is a plain playlist file with no account concept — never listed.
-     * Fetched once per source per ViewModel lifetime (in-memory cache; only while the screen is
-     * subscribed); any failure simply leaves the line off the row.
+     * Cache by connection revision so a renamed playlist reuses its date and an edited account gets
+     * its own date. Only load while the Manage Sources screen is subscribed.
      */
-    private val expiryCache = java.util.concurrent.ConcurrentHashMap<Long, String>()
-    val sourceExpiry: StateFlow<Map<Long, String>> = sources
-        .map { list ->
-            val out = HashMap<Long, String>()
-            for (s in list) {
-                if (s.type != tv.own.owntv.core.model.SourceType.XTREAM &&
-                    s.type != tv.own.owntv.core.model.SourceType.STALKER
-                ) continue
-                val value = expiryCache[s.id] ?: fetchExpiry(s)?.also { expiryCache[s.id] = it } ?: continue
-                out[s.id] = value
+    private val expiryCache = MutableStateFlow<Map<SourceExpiryKey, String?>>(emptyMap())
+    internal val sourceExpiry: StateFlow<Map<SourceExpiryKey, String?>> = sources
+        .map { list -> list.filter { it.hasSubscriptionExpiry }.associateBy(SourceEntity::expiryKey) }
+        .distinctUntilChanged { previous, current -> previous.keys == current.keys }
+        .flatMapLatest { accounts ->
+            channelFlow {
+                launch {
+                    val activeIds = accounts.keys.mapTo(HashSet()) { it.sourceId }
+                    expiryCache.update { cache ->
+                        cache.filterKeys { it.sourceId !in activeIds || it in accounts }
+                    }
+                    for ((key, source) in accounts) {
+                        if (key in expiryCache.value) continue
+                        val expiry = try {
+                            fetchExpiry(source)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            continue
+                        }
+                        // A completed explicit test takes precedence over a fetch already in flight.
+                        expiryCache.update { cache -> if (key in cache) cache else cache + (key to expiry) }
+                    }
+                }
+                expiryCache.collect { cache -> send(cache.filterKeys(accounts::containsKey)) }
             }
-            out
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    private suspend fun fetchExpiry(s: SourceEntity): String? = runCatching {
-        when (s.type) {
-            tv.own.owntv.core.model.SourceType.XTREAM -> xtreamClient.accountExpiryMs(s)?.let {
-                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it))
-            }
-            tv.own.owntv.core.model.SourceType.STALKER ->
-                s.mac?.let { tv.own.owntv.core.stalker.StalkerClient.canonicalizeMac(it) }?.let { mac ->
-                    val creds = s.stalkerCredentials(mac)
-                    stalkerAuth.withAuthRetry(creds) { session ->
-                        val info = runCatching {
-                            stalkerClient.getAccountInfo(session.apiBase, mac, session.token, creds.userAgent)
-                        }.getOrDefault(emptyMap())
-                        tv.own.owntv.core.stalker.stalkerExpiryOf(info)
-                            ?: tv.own.owntv.core.stalker.stalkerExpiryOf(session.profile)
+    private suspend fun fetchExpiry(s: SourceEntity): String? = when (s.type) {
+        tv.own.owntv.core.model.SourceType.XTREAM -> xtreamClient.accountExpiryMs(s)?.formattedExpiry()
+        tv.own.owntv.core.model.SourceType.STALKER ->
+            s.mac?.let { tv.own.owntv.core.stalker.StalkerClient.canonicalizeMac(it) }?.let { mac ->
+                val creds = s.stalkerCredentials(mac)
+                stalkerAuth.withAuthRetry(creds) { session ->
+                    val info = try {
+                        stalkerClient.getAccountInfo(session.apiBase, mac, session.token, creds.userAgent)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        tv.own.owntv.core.stalker.stalkerExpiryOf(session.profile)?.let { return@withAuthRetry it }
+                        throw failure
                     }
+                    tv.own.owntv.core.stalker.stalkerExpiryOf(info)
+                        ?: tv.own.owntv.core.stalker.stalkerExpiryOf(session.profile)
                 }
-            else -> null
+            }
+        else -> null
+    }
+
+    private fun cacheTestExpiry(source: SourceEntity, result: SourceTestResult) {
+        if (!source.hasSubscriptionExpiry) return
+        val expiry = when (result) {
+            is SourceTestResult.Ok -> result.expiryText ?: result.expiryMs?.formattedExpiry()
+            is SourceTestResult.Expired -> result.expiryMs?.formattedExpiry()
+            else -> return
         }
-    }.getOrNull()
+        expiryCache.update { cache -> cache + (source.expiryKey() to expiry) }
+    }
 
     /** How many of the active profile's channels advertise catch-up — for the Catch-up settings note. */
     val catchupChannelCount: StateFlow<Int> = sources
@@ -581,8 +592,9 @@ class SettingsViewModel(
     }
 
     internal val playbackSnapshot = tv.own.owntv.player.PlaybackSettings.of(settings)
-    val liveHlsOnly = settings.liveHlsOnly.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
-    fun setLiveHlsOnly(enabled: Boolean) { viewModelScope.launch { settings.setLiveHlsOnly(enabled) } }
+    val liveHlsOnly = settings.liveHlsOnly.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveInitialFormat.DEFAULT == LiveInitialFormat.HLS_ONLY)
+    val liveInitialFormat = settings.liveInitialFormat.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveInitialFormat.DEFAULT)
+    fun setLiveInitialFormat(mode: LiveInitialFormat) { viewModelScope.launch { settings.setLiveInitialFormat(mode) } }
     val detailedDiagnostics: StateFlow<Boolean> = settings.detailedDiagnostics.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     fun setDetailedDiagnostics(enabled: Boolean) { viewModelScope.launch { settings.setDetailedDiagnostics(enabled) } }
 
@@ -818,15 +830,6 @@ class SettingsViewModel(
     val preferredSubLang: StateFlow<String> = settings.preferredSubLang.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     fun setPreferredSubLang(lang: String) { viewModelScope.launch { settings.setPreferredSubLang(lang) } }
 
-    /** OpenSubtitles search language filter — off (the default) means results come back in every language. */
-    val subSearchFilterEnabled: StateFlow<Boolean> =
-        settings.subSearchFilterEnabled.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-    fun setSubSearchFilterEnabled(enabled: Boolean) { viewModelScope.launch { settings.setSubSearchFilterEnabled(enabled) } }
-
-    val subSearchLanguages: StateFlow<String> =
-        settings.subSearchLanguages.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
-    fun setSubSearchLanguages(codes: String) { viewModelScope.launch { settings.setSubSearchLanguages(codes) } }
-
     // --- Personalization (theme / accent / UI zoom) ---
     val themeMode: StateFlow<ThemeMode> = settings.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.DARK)
     fun setThemeMode(mode: ThemeMode) { viewModelScope.launch { settings.setThemeMode(mode) } }
@@ -988,6 +991,13 @@ class SettingsViewModel(
         settings.liveTuneTimeoutSecs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.player.LiveLadder.DEFAULT_BUDGET_SECS)
     fun setLiveTuneTimeoutSecs(secs: Int) {
         viewModelScope.launch { settings.setLiveTuneTimeoutSecs(secs) }
+    }
+
+    val liveFormatAttemptMs = settings.liveFormatAttemptMs.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), tv.own.owntv.core.settings.LiveFormatTimeout.DEFAULT_MS,
+    )
+    fun setLiveFormatAttemptMs(milliseconds: Int) {
+        viewModelScope.launch { settings.setLiveFormatAttemptMs(milliseconds) }
     }
 
     /** Per-playlist override of the above. `-1` = follow the global value. */
@@ -1248,6 +1258,7 @@ class SettingsViewModel(
             // Back may have closed the popup while the request was still running; don't re-open it.
             if (generation == sourceTestGeneration && _sourceTest.value != null &&
                 sourceDao.getById(source.id)?.catalogConfigurationKey() == revision) {
+                cacheTestExpiry(source, result)
                 _sourceTest.value = SourceTestUi.Done(source.name, result, connectionLimits.known(source), source.id, revision)
             }
         }
@@ -1274,8 +1285,10 @@ class SettingsViewModel(
             }
             val result = sourceTester.test(source)
             if (generation == sourceTestGeneration && _sourceTest.value != null &&
-                sourceDao.getById(source.id)?.catalogConfigurationKey() == revision)
+                sourceDao.getById(source.id)?.catalogConfigurationKey() == revision) {
+                cacheTestExpiry(source, result)
                 _sourceTest.value = SourceTestUi.Done(source.name, result, limit, source.id, revision)
+            }
         }
     }
 
@@ -1684,14 +1697,6 @@ class SettingsViewModel(
     val metadataServerUrl: StateFlow<String> =
         settings.metadataServerUrl.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
     fun setMetadataServerUrl(url: String) { viewModelScope.launch { settings.setMetadataServerUrl(url) } }
-
-    val openSubtitlesApiKey: StateFlow<String> = settings.openSubtitlesApiKey
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
-    fun setOpenSubtitlesApiKey(key: String) { viewModelScope.launch { settings.setOpenSubtitlesApiKey(key) } }
-
-    val openSubtitlesServerUrl: StateFlow<String> = settings.openSubtitlesServerUrl
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
-    fun setOpenSubtitlesServerUrl(url: String) { viewModelScope.launch { settings.setOpenSubtitlesServerUrl(url) } }
 
     /** TMDB content language ("" = TMDB default en-US, "auto" = device locale, else an ISO 639-1 code). */
     val metadataLanguage: StateFlow<String> =

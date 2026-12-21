@@ -39,7 +39,7 @@ class ChannelLogoDiskCacheTest {
         val second = cache.save(key, webpFixture(2), 3, 3, null, null)
         assertNotEquals(first.file, second.file); assertTrue(first.file.isFile)
         assertArrayEquals(webpFixture(1), first.file.readBytes())
-        cache.prune(setOf(key))
+        cache.pruneInactive(emptySet())
         assertFalse(first.file.exists()); assertTrue(second.file.exists())
     }
 
@@ -49,6 +49,33 @@ class ChannelLogoDiskCacheTest {
         assertTrue(runCatching { cache.save(key, "not an image".toByteArray(), 2, 2, null, null) }.isFailure)
         assertEquals(first, cache.read(key).asset)
         assertTrue(directory.listFiles().orEmpty().none { it.extension == "part" })
+    }
+
+    @Test fun quotaReclaimsTheReplacedRevisionBeforeAnUnrelatedLogo() {
+        val cache = ChannelLogoDiskCache(directory, maxBytes = 128)
+        val otherKey = ChannelLogoDiskCache.key("https://example.invalid/other")
+        val other = cache.save(otherKey, webpFixture(1), 1, 1, null, null)
+        val previous = cache.save(key, webpFixture(2), 1, 1, null, null)
+        assertTrue(other.file.setLastModified(1000))
+        assertTrue(previous.file.setLastModified(2000))
+
+        val updated = cache.save(key, webpFixture(3), 2, 2, null, null)
+
+        assertFalse(previous.file.exists())
+        assertEquals(other, cache.read(otherKey).asset)
+        assertEquals(updated, cache.read(key).asset)
+    }
+
+    @Test fun anOpenReaderKeepsItsBytesWhileRevisionsArePublishedAndPruned() {
+        val cache = ChannelLogoDiskCache(directory)
+        val original = cache.save(key, webpFixture(1), 1, 1, null, null)
+        original.file.inputStream().use { reader ->
+            val current = cache.save(key, webpFixture(2), 2, 2, null, null)
+            cache.pruneInactive(emptySet())
+
+            assertArrayEquals(webpFixture(1), reader.readBytes())
+            assertEquals(current, cache.read(key).asset)
+        }
     }
 
     @Test fun diskCeilingAppliesDuringDownloadBatchesAndMissingFilesCanBeRepaired() {

@@ -156,6 +156,7 @@ fun LiveScreen(
      */
     lockedKey: LiveKey? = null,
     channelsOnly: Boolean = false,
+    startupFocusIsCurrent: (() -> Boolean)? = null,
 ) {
     val vm: LiveViewModel = koinViewModel()
     // Locking and unlocking are one pair: the pin belongs to this screen's lifetime, not to the view
@@ -212,9 +213,10 @@ fun LiveScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = initialChannelIndex)
     val selFocus = remember { FocusRequester() }
     val returnChannelFocus = remember { FocusRequester() }
-    val returnChannel = remember(restoreFocus) {
-        if (restoreFocus) vm.fullscreenReturnChannel ?: vm.previewChannel.value else null
+    val returnChannel = remember(restoreFocus, startupFocusIsCurrent) {
+        if (restoreFocus && startupFocusIsCurrent == null) vm.fullscreenReturnChannel ?: vm.previewChannel.value else null
     }
+    val currentStartupFocus by rememberUpdatedState(startupFocusIsCurrent)
     val firstItemFocus = remember { FocusRequester() }
     // Right from the rail on an empty list: the list's search box, so a search with no results can be cleared.
     val listSearchFocus = remember { FocusRequester() }
@@ -469,27 +471,38 @@ fun LiveScreen(
     // Returning from fullscreen: scroll to and focus the channel you were watching (waits for the list to load).
     // Also used by "Startup → Live · Favorites": there's no remembered channel yet, so land on the first row
     // (not the nav panel).
-    LaunchedEffect(restoreFocus, channels.itemCount, selectedKey, channels.loadState) {
+    LaunchedEffect(restoreFocus, startupFocusIsCurrent, channels.itemCount, selectedKey, channels.loadState) {
         if (!restoreFocus) return@LaunchedEffect
-        if (channels.loadState.refresh is androidx.paging.LoadState.Loading) return@LaunchedEffect
         fun completeRestore() {
             vm.finishFullscreenFocusRestore()
             onRestored()
         }
-        suspend fun requestAttachedFocus(target: FocusRequester): Boolean {
-            repeat(6) {
-                withFrameNanos { }
-                if (runCatching { target.requestFocus() }.getOrDefault(false)) return true
-            }
-            return false
+        if (startupFocusIsCurrent != null) {
+            vm.awaitInitialCategoryRestore()
+            if (selectedKey != vm.selectedKey.value) return@LaunchedEffect
         }
+        if (startupFocusIsCurrent?.invoke() == false) {
+            completeRestore()
+            return@LaunchedEffect
+        }
+        if (channels.loadState.refresh is androidx.paging.LoadState.Loading) return@LaunchedEffect
+        suspend fun requestAttachedFocus(target: FocusRequester): Boolean = requestBoundedFocus(
+            request = { target.requestFocus() },
+            isCurrent = { startupFocusIsCurrent?.invoke() != false },
+            attempts = 6,
+        )
         if (channels.itemCount == 0) {
             // Paging initially exposes an empty snapshot before its first refresh starts.
-            if (returnChannel != null &&
+            if ((returnChannel != null || startupFocusIsCurrent != null) &&
                 channels.loadState.refresh !is androidx.paging.LoadState.Error &&
                 !channels.loadState.append.endOfPaginationReached
             ) return@LaunchedEffect
-            if (requestAttachedFocus(listSearchFocus)) completeRestore()
+            if (requestAttachedFocus(listSearchFocus) || startupFocusIsCurrent?.invoke() == false) completeRestore()
+            return@LaunchedEffect
+        }
+        if (startupFocusIsCurrent != null) {
+            effectiveListState.scrollToItem(0)
+            if (requestAttachedFocus(firstItemFocus) || !startupFocusIsCurrent()) completeRestore()
             return@LaunchedEffect
         }
         val ch = returnChannel
@@ -793,7 +806,7 @@ fun LiveScreen(
                             val currentChannel by rememberUpdatedState(channel)
                             val onFocusRow = remember(chId, rememberLive, selectedKey) {
                                 {
-                                    vm.onChannelFocused(currentChannel)
+                                    vm.onChannelFocused(currentChannel, armPreview = currentStartupFocus?.invoke() != true)
                                     if (rememberLive) {
                                         perCategoryChannelIds[selectedKey] = chId
                                     }
@@ -822,11 +835,9 @@ fun LiveScreen(
                             val rowModifier = when {
                                 chId == contextChannelId -> Modifier.focusRequester(contextFocus)
                                     .then(if (isFocusedChannel) Modifier.focusRequester(selFocus) else Modifier)
-                                    .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
                                 isFocusedChannel -> Modifier.focusRequester(selFocus)
-                                index == 0 -> Modifier.focusRequester(firstItemFocus)
                                 else -> Modifier
-                            }.then(
+                            }.then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier).then(
                                 if (restoreFocus && returnChannel?.let { vm.matchesChannelRow(channel, it) } == true)
                                     Modifier.focusRequester(returnChannelFocus)
                                 else Modifier
@@ -1126,6 +1137,8 @@ private fun ChannelRow(
             ) {
                 tv.own.owntv.ui.components.ChannelLogoTile(
                     logoUrl = channel.displayLogoUrl,
+                    playlistLogoUrl = channel.logoUrl,
+                    sourceId = channel.sourceId,
                     modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
                 ) {
                     OwnTVIcon(OwnTVIcon.LIVE_TV, tint = colors.onSurfaceVariant, modifier = Modifier.size(24.dp))
@@ -1358,6 +1371,8 @@ private fun LivePreviewPane(
             // once playback starts.
             tv.own.owntv.ui.components.ChannelLogoTile(
                 logoUrl = channel.displayLogoUrl,
+                playlistLogoUrl = channel.logoUrl,
+                sourceId = channel.sourceId,
                 modifier = Modifier.size(160.dp).clip(RoundedCornerShape(12.dp)),
                 imageModifier = Modifier.size(120.dp),
                 fill = Color.Transparent,

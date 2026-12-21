@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.work.*
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -49,8 +48,7 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) : Co
     companion object { private val operation = Mutex() }
     override suspend fun doWork(): Result = operation.withLock {
         var staging: File? = null
-        var published = false
-        var previousBackup: SettingsRepository.LastBackup? = null
+        var preserveStage = false
         val settings = GlobalContext.get().get<SettingsRepository>()
         try {
             val state = AutomaticBackupPreferences.read(applicationContext)
@@ -63,25 +61,27 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) : Co
                 profiles[id]?.let { AutomaticBackupPreferences.authorization(it) == auth } == true
             })
             val folder = tv.own.owntv.core.storage.StorageAccess.resolveRoot(applicationContext, config.folder)
+            AutomaticBackupFiles.recoverInterrupted(folder)
             val stage = File(folder, ".owntv-auto-" + UUID.randomUUID()).also { check(it.mkdir()) }
             staging = stage
-            previousBackup = settings.lastBackup.first()
-            val exported = GlobalContext.get().get<BackupManager>().export(stage,
-                BackupManager.Section.entries.toSet(), config.password, config.profiles.keys).getOrThrow()
+            val exported = GlobalContext.get().get<BackupManager>().export(
+                stage, BackupManager.Section.entries.toSet(), config.password, config.profiles.keys,
+                recordCompletion = false,
+            ).getOrThrow()
             currentCoroutineContext().ensureActive()
             if (!AutomaticBackupPreferences.isCurrent(applicationContext, config.revision)) return@withLock Result.success()
             val currentProfiles = profileDao.getAllOnce().associateBy { it.id }
             check(config.profiles.all { (id, auth) ->
                 currentProfiles[id]?.let { AutomaticBackupPreferences.authorization(it) == auth } == true
             })
+            preserveStage = true
             val now = System.currentTimeMillis()
             val destination = File(folder, "owntv-auto-" + now + "-" + UUID.randomUUID() + ".own")
             check(File(exported).renameTo(destination))
-            published = true
-            AutomaticBackupPreferences.success(applicationContext, config.revision, now)
             settings.recordBackup(now, destination.length(), true, destination.absolutePath)
+            AutomaticBackupPreferences.success(applicationContext, config.revision, now)
             // Rotate only this feature's completed files, and only after the new backup is safe.
-            AutomaticBackupFiles.rotate(folder)
+            AutomaticBackupFiles.rotateAfterPublish(destination)
             Result.success()
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) {
@@ -90,13 +90,8 @@ class AutomaticBackupWorker(context: Context, parameters: WorkerParameters) : Co
         } finally {
             staging?.let { stage ->
                 withContext(NonCancellable) {
-                    // Core records its export location; undo that transient location if publishing failed.
-                    if (!published && settings.lastBackup.first()?.path?.startsWith(stage.absolutePath + File.separator) == true) {
-                        val previous = previousBackup
-                        settings.recordBackup(previous?.at ?: 0L, previous?.bytes ?: 0L,
-                            previous?.encrypted ?: false, previous?.path.orEmpty())
-                    }
-                    stage.deleteRecursively()
+                    // A finished, authorised export can still be recovered if the final move failed.
+                    if (preserveStage) stage.delete() else stage.deleteRecursively()
                 }
             }
         }

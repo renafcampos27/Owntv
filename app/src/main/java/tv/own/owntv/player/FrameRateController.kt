@@ -42,8 +42,7 @@ import kotlin.math.abs
  * Mode selection keeps the CURRENT resolution and only varies the refresh rate — never switch a 4K
  * output down to 1080p just to hit a rate. A mode is a match when its refresh rate is an integer
  * multiple (1x–3x) of the video fps, which makes 24fps prefer 24/48/72Hz and 25fps prefer 50Hz while
- * still accepting 60Hz for 30fps. Among matches a **seamless** switch wins first, then the LOWEST
- * multiple (a true 24Hz beats 72Hz) — see [pickMode].
+ * still accepting 60Hz for 30fps. Seamless modes and accurate cadence take priority — see [pickMode].
  *
  * Every actual mode change costs an HDMI re-handshake, and on a live stream that black gap reads as
  * "the picture paused". Two guards keep changes to the ones that earn it: [snapFps] stops a drifting
@@ -210,8 +209,9 @@ object FrameRateController {
      *     stream look like it paused. Media3's own AFR path is pinned to seamless-only for exactly this
      *     reason; this one only *prefers* it, because on most TVs 60→50 is not seamless and refusing it
      *     outright would silently turn AFR off for the content that needs it most.
-     *  2. The lowest refresh-rate multiple (a true 24Hz beats 72Hz).
-     *  3. The closest rate within that multiple.
+     *  2. Smallest absolute difference from a multiple of the video frame rate.
+     *  3. Keep the current mode when equally accurate.
+     *  4. Prefer double refresh for 25/29.97/30 fps, otherwise the lowest multiple.
      *
      * The resolution is the **base** one — where the display was before this playback moved it — so a
      * 4K output is never switched down to 1080p just to hit a rate. The one exception is [video], passed
@@ -235,9 +235,14 @@ object FrameRateController {
             .filter { it.width == width && it.height == height }
             .filter { !seamlessOnly || isSeamless(it) }
             .mapNotNull { mode -> multipleOf(mode.hz, fps)?.let { mode to it } }
-            .minByOrNull { (mode, mult) ->
-                (if (isSeamless(mode)) 0f else 1_000_000f) + mult * 1000f + abs(mode.hz - mult * fps)
-            }
+            .minWithOrNull(
+                compareBy<Pair<ModeSpec, Int>>(
+                    { (mode, _) -> if (isSeamless(mode)) 0 else 1 },
+                    { (mode, mult) -> abs(mode.hz - mult * fps) },
+                    { (mode, _) -> if (mode.id == current.id) 0 else 1 },
+                    { (_, mult) -> if (fps in 24.5f..30.5f && mult == 2) 0 else mult },
+                ),
+            )
             ?.first
         val fitted = video?.takeIf { !seamlessOnly && it.first > 0 && it.second > 0 }?.let { (w, h) ->
             modes.filter { it.width in w..baseWidth && it.height in h..baseHeight }

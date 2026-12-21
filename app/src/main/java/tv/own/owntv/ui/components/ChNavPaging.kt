@@ -2,21 +2,20 @@ package tv.own.owntv.ui.components
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.settings.RemoteShortcutAction
-import tv.own.owntv.core.settings.RemoteShortcutPress
 
 /**
  * Configurable remote paging for a browse panel (category rail OR item list/grid).
@@ -50,33 +49,33 @@ fun Modifier.chNavPaging(
     // Handle the key directly here instead of nesting remoteShortcutHandler (another composed
     // modifier) around the category/content focus groups. The nested modifier invalidated focus on
     // the two-pane Live TV, Movies and Series screens.
-    var activeKeyCode by remember { mutableIntStateOf(android.view.KeyEvent.KEYCODE_UNKNOWN) }
-    var pressedAt by remember { mutableStateOf(0L) }
+    val presses = remember(remote.bindings) { RemoteShortcutPressTracker(PAGING_LONG_PRESS_MS) }
+    val windowInfo = LocalWindowInfo.current
+    val currentIsFocused = rememberUpdatedState(isFocused)
+    LaunchedEffect(windowInfo, presses) {
+        snapshotFlow { windowInfo.isWindowFocused && currentIsFocused.value() }.collect { focused ->
+            if (!focused) presses.cancel()
+        }
+    }
 
     onPreviewKeyEvent { event ->
-        val keyCode = event.nativeKeyEvent.keyCode
-        val keyBindings = remote.bindings.filter { it.keyCode == keyCode }
-        if (!isFocused() || keyBindings.isEmpty()) return@onPreviewKeyEvent false
+        if (!windowInfo.isWindowFocused || !isFocused()) {
+            presses.cancel()
+            return@onPreviewKeyEvent false
+        }
+        val key = event.nativeKeyEvent
+        val keyBindings = remote.bindings.filter { it.keyCode == key.keyCode }
+        if (keyBindings.isEmpty()) return@onPreviewKeyEvent false
 
         when (event.type) {
             KeyEventType.KeyDown -> {
-                if (activeKeyCode != keyCode) {
-                    activeKeyCode = keyCode
-                    pressedAt = event.nativeKeyEvent.eventTime
-                }
+                presses.press(key.shortcutKey, key.eventTime)
                 true
             }
             KeyEventType.KeyUp -> {
-                if (activeKeyCode != keyCode) return@onPreviewKeyEvent false
-                val heldLong = event.nativeKeyEvent.eventTime - pressedAt >= PAGING_LONG_PRESS_MS
-                val binding = if (heldLong) {
-                    keyBindings.firstOrNull { it.press == RemoteShortcutPress.LONG }
-                        ?: keyBindings.firstOrNull { it.press == RemoteShortcutPress.SHORT }
-                } else {
-                    keyBindings.firstOrNull { it.press == RemoteShortcutPress.SHORT }
-                }
-                activeKeyCode = android.view.KeyEvent.KEYCODE_UNKNOWN
-                binding?.let { selected ->
+                val release = presses.release(key.shortcutKey, key.eventTime, key.isCanceled)
+                    ?: return@onPreviewKeyEvent false
+                release.bindingIn(keyBindings)?.let { selected ->
                     val current = currentTargetIndex()
                     val last = lastIndex()
                     val target = when (selected.action) {
@@ -93,7 +92,7 @@ fun Modifier.chNavPaging(
                 }
                 true
             }
-            else -> activeKeyCode == keyCode
+            else -> presses.isTracking(key.shortcutKey)
         }
     }
 }

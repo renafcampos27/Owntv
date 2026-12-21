@@ -913,7 +913,9 @@ private fun GuideChannelRow(
                 value = value.copy(loading = true, failed = false)
                 try {
                     var unavailable = false
-                    val loaded = vm.programmesFor(channel) { unavailable = true }
+                    val loaded = vm.programmesFor(channel, onStored = { value = GuideRowDisplay(it) }) {
+                        unavailable = true
+                    }
                     value = GuideRowDisplay(loaded, loading = false, failed = unavailable)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -1090,7 +1092,7 @@ private fun GuideChannelLogo(channel: ChannelEntity) {
     val url = channel.displayLogoUrl
     if (url.isNullOrBlank()) return
     ChannelLogoImage(model = url, contentDescription = null, contentScale = ContentScale.Fit,
-        modifier = Modifier.size(34.dp))
+        modifier = Modifier.size(34.dp), playlistLogoUrl = channel.logoUrl, sourceId = channel.sourceId)
 }
 
 /** Move through prepared cells, retaining the existing edge/window loading policy. */
@@ -1140,7 +1142,9 @@ private fun GuideInfoStrip(
         val rows by produceState<UiLoadState<List<EpgProgrammeEntity>>>(UiLoadState.Loading()) {
             try {
                 value = UiLoadState.Ready(if (!inCellMode || focusedChannel == null) emptyList()
-                    else vm.cachedProgrammes(focusedChannel) ?: vm.programmesFor(focusedChannel))
+                    else vm.cachedProgrammes(focusedChannel) ?: vm.programmesFor(
+                        focusedChannel, onStored = { value = UiLoadState.Ready(it) },
+                    ))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

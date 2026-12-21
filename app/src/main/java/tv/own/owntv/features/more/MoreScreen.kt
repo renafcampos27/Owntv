@@ -78,10 +78,10 @@ import tv.own.owntv.ui.theme.OwnTVTheme
 import tv.own.owntv.ui.theme.glass
 
 /** Which of More's own pages is on screen. [ROOT] is the hub itself. */
-private enum class MorePage { ROOT, FAVORITES, HISTORY, BACKUP, LOCAL_SYNC }
+private enum class MorePage { ROOT, FAVORITES, BACKUP, LOCAL_SYNC }
 
 /** The rows, in the order the spine shows them. */
-private enum class MoreRow { SETTINGS, FAVORITES, HISTORY, BACKUP, LOCAL_SYNC, ERROR_LOG, ABOUT }
+private enum class MoreRow { SETTINGS, FAVORITES, BACKUP, LOCAL_SYNC, ERROR_LOG, ABOUT }
 
 /**
  * The hub the rail's last item opens — everything that is neither a channel nor a preference.
@@ -119,11 +119,9 @@ fun MoreScreen(
     var showAbout by remember { mutableStateOf(false) }
     var showErrorLog by remember { mutableStateOf(false) }
     val favorites by counts.favorites.collectAsStateWithLifecycle()
-    val history by counts.history.collectAsStateWithLifecycle()
     val sync by counts.sync.collectAsStateWithLifecycle()
     val lastBackup by counts.lastBackup.collectAsStateWithLifecycle()
     val favoriteItems by counts.favoriteItems.collectAsStateWithLifecycle()
-    val historyItems by counts.historyItems.collectAsStateWithLifecycle()
 
     // Each page and each dialog is left by Back, and the row it was opened from is where focus has
     // to land — otherwise leaving Backup drops the user at the top of the list every time.
@@ -135,23 +133,14 @@ fun MoreScreen(
     // group on focus rather than on OK — so walking the list reads the list.
     var selected by rememberSaveable { mutableStateOf(MoreRow.SETTINGS) }
     LaunchedEffect(page, selected) {
-        if (page in setOf(MorePage.FAVORITES, MorePage.HISTORY, MorePage.LOCAL_SYNC)) page = MorePage.ROOT
-        if (selected in setOf(MoreRow.FAVORITES, MoreRow.HISTORY, MoreRow.LOCAL_SYNC)) selected = MoreRow.SETTINGS
+        if (page in setOf(MorePage.FAVORITES, MorePage.LOCAL_SYNC)) page = MorePage.ROOT
+        if (selected in setOf(MoreRow.FAVORITES, MoreRow.LOCAL_SYNC)) selected = MoreRow.SETTINGS
     }
 
 
-    when (page.takeUnless { it in setOf(MorePage.FAVORITES, MorePage.HISTORY, MorePage.LOCAL_SYNC) } ?: MorePage.ROOT) {
+    when (page.takeUnless { it in setOf(MorePage.FAVORITES, MorePage.LOCAL_SYNC) } ?: MorePage.ROOT) {
         MorePage.FAVORITES -> {
             FavoritesScreen(
-                onFullscreen = onFullscreen,
-                onChildFocused = onChildFocused,
-                onBack = { page = MorePage.ROOT },
-                modifier = modifier,
-            )
-            return
-        }
-        MorePage.HISTORY -> {
-            HistoryScreen(
                 onFullscreen = onFullscreen,
                 onChildFocused = onChildFocused,
                 onBack = { page = MorePage.ROOT },
@@ -320,7 +309,6 @@ fun MoreScreen(
                 val destination = when (selected) {
                     MoreRow.SETTINGS -> stringResource(CoreR.string.common_nav_settings)
                     MoreRow.FAVORITES -> stringResource(CoreR.string.content_category_favorites)
-                    MoreRow.HISTORY -> stringResource(CoreR.string.content_category_history)
                     MoreRow.BACKUP -> stringResource(CoreR.string.settings_backup_restore)
                     MoreRow.LOCAL_SYNC -> stringResource(CoreR.string.local_sync_title)
                     MoreRow.ERROR_LOG -> stringResource(CoreR.string.settings_playback_error_log)
@@ -335,7 +323,6 @@ fun MoreScreen(
                     summary = when (selected) {
                         MoreRow.SETTINGS -> stringResource(CoreR.string.more_spine_settings_summary)
                         MoreRow.FAVORITES -> stringResource(CoreR.string.more_pane_favorites_summary)
-                        MoreRow.HISTORY -> stringResource(CoreR.string.more_pane_history_summary)
                         MoreRow.BACKUP -> stringResource(CoreR.string.settings_backup_restore_description)
                         MoreRow.LOCAL_SYNC -> stringResource(CoreR.string.local_sync_description)
                         MoreRow.ERROR_LOG -> stringResource(CoreR.string.settings_playback_error_description)
@@ -344,7 +331,6 @@ fun MoreScreen(
                     tag = when (selected) {
                         MoreRow.SETTINGS -> null
                         MoreRow.FAVORITES -> favorites.total.toString()
-                        MoreRow.HISTORY -> history.total.toString()
                         MoreRow.BACKUP -> backupAge ?: neverBadge
                         MoreRow.LOCAL_SYNC -> syncValue
                         MoreRow.ERROR_LOG -> (logEntries?.size ?: 0).toString()
@@ -360,7 +346,6 @@ fun MoreScreen(
                     when (selected) {
                         MoreRow.SETTINGS -> SettingsPane()
                         MoreRow.FAVORITES -> CountsPane(favorites, favoriteItems)
-                        MoreRow.HISTORY -> CountsPane(history, historyItems)
                         MoreRow.BACKUP -> BackupPane(lastBackup)
                         MoreRow.LOCAL_SYNC -> LocalSyncPane(sync)
                         MoreRow.ERROR_LOG -> ErrorLogPane(logEntries)
@@ -375,9 +360,7 @@ fun MoreScreen(
 
     // Version/update controls are shared with Settings; diagnostics keep their own dialog.
     if (showAbout) {
-        OwnTVPopup(onDismissRequest = { showAbout = false }) {
-            AboutDialog(onDismiss = { showAbout = false })
-        }
+        AboutDialog(onDismiss = { showAbout = false })
     }
     if (showErrorLog) {
         OwnTVPopup(onDismissRequest = { showErrorLog = false }) {
@@ -469,17 +452,7 @@ private fun ColumnScope.SettingsPane() {
     )
 }
 
-/**
- * **Favourites** and **Watch history** — three numbers, and deliberately nothing else.
- *
- * No artwork and no resume bars. Two 62 dp thumbnails are a worse view of the same list than the
- * screen one press away, and reaching for them is what walks into Plan Z defect 6: the browse panes
- * are Activity-scoped on the television, so a pane rendering live favourites would share one
- * view-model instance with the destination. These three numbers are already in `TypeCounts`.
- *
- * A type at zero still shows its number, so an empty Movies reads as "you have not starred a film"
- * rather than as a broken pane.
- */
+/** Read-only snapshot of favourites by content type. */
 @Composable
 private fun ColumnScope.CountsPane(counts: TypeCounts, items: List<PaneItem>) {
     val colors = OwnTVTheme.colors
@@ -663,7 +636,7 @@ private fun AboutPane() {
     )
     PaneValueRow(
         icon = OwnTVIcon.REFRESH,
-        label = stringResource(CoreR.string.settings_update_startup),
+        label = stringResource(tv.own.owntv.R.string.app_update_automatic_title),
         value = stringResource(if (checkAtStartup) CoreR.string.common_on else CoreR.string.common_off),
     )
     PaneValueRow(

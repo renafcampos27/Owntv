@@ -3,8 +3,8 @@
     <string name="common_nav_downloads">Recordings</string>
     <string name="content_downloads_title">Recordings</string>
     <string name="search_hint">Search channels…</string>
-    <string name="settings_movies_series_player">Recorded video player</string>
-    <string name="settings_movies_player_description">Player used for recorded video. Live and catch-up keep their own player settings.</string>
+    <string name="settings_movies_series_player">Catch-up and recording player</string>
+    <string name="settings_movies_player_description">Choose the internal player for catch-up and recordings. Live TV has its own setting.</string>
     <string name="settings_content_menus_description">Rearrange the actions in channel menus</string>
     <string name="settings_browsing_description">Remember the last category and channel in Live TV</string>
     <string name="settings_browsing_description_full">Choose where the channel list opens when you return.</string>
@@ -21,7 +21,7 @@
     <string name="more_spine_favorites_summary">Channels</string>
     <string name="settings_afr_pause_description">For recorded video, wait after a display mode change so playback does not begin during the HDMI transition. Seamless changes do not pause.</string>
     <string name="settings_afr_resolution_description">Allow display resolution changes during recorded video playback.</string>
-    <string name="settings_reset_player_choices_description">Reset saved player choices to the recorded-video default. Live channel choices are kept.</string>
+    <string name="settings_reset_player_choices_description">Reset saved player choices for catch-up and recordings. Live channel choices are kept.</string>
     <string name="settings_reset_saved_zoom_description">Clear saved zoom choices for future openings. The current picture stays as it is.</string>
     <string name="settings_reset_saved_zoom_confirm_description">Saved zoom choices are cleared for future openings, which use the default zoom. The current picture stays as it is. A new zoom choice in the player saves this item again. Saved volumes are kept.</string>
     <string name="settings_reset_saved_volume_description">Reset saved volume choices to the default volume.</string>

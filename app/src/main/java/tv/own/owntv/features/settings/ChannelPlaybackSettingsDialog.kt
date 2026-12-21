@@ -261,7 +261,10 @@ private fun ChannelPlaybackEditor(
             ChannelField.ENGINE -> engineLabel(draft.effectiveEngine(
                 EnginePreference.entries.firstOrNull { it.name == source?.liveEnginePreference } ?: global.liveEnginePreference,
                 draft.hlsOnly(global.liveHlsOnly), draft.directTs()))
-            ChannelField.FORMAT -> stringResource(if (global.liveHlsOnly) CoreR.string.settings_channel_hls else CoreR.string.settings_channel_auto_format)
+            ChannelField.FORMAT -> {
+                val startingFormat by vm.liveInitialFormat.collectAsStateWithLifecycle()
+                initialFormatLabel(startingFormat)
+            }
             ChannelField.RESERVE -> stringResource(CoreR.string.settings_channel_seconds, (if (reserve != null) reserve.seconds else global.liveReserveSeconds) ?: tv.own.owntv.core.settings.LiveBuffer.BALANCED_SECS)
             ChannelField.EXTRA -> stringResource(CoreR.string.settings_channel_seconds, reserve?.extraSecs ?: global.liveReserveExtraSecs)
             ChannelField.PREROLL -> (source?.livePrerollSecs?.takeIf { it >= 0 } ?: global.livePrerollSecs).let {
@@ -325,6 +328,17 @@ private fun ChannelPlaybackEditor(
                         chip = requestedValue(item),
                         chevron = true, primaryChip = selected(item) != "inherit" && (!item.isHlsCompatibility() || selected(item) == "true"), modifier = Modifier.focusRequester(focus.getValue(item)),
                         onClick = { if (!isSaving) { returnField = item; picker = item } })
+                }
+                if (source?.type == tv.own.owntv.core.model.SourceType.XTREAM && channel.drmConfig == null) {
+                    item {
+                        val enabled = draft.alternateLiveFormats != false
+                        Row2(icon = OwnTVIcon.PLAY,
+                            title = stringResource(R.string.settings_channel_alternate_formats),
+                            desc = stringResource(R.string.settings_channel_alternate_formats_desc),
+                            chip = stringResource(if (enabled) CoreR.string.common_on else CoreR.string.common_off),
+                            primaryChip = enabled,
+                            onClick = { if (!isSaving) draft = draft.copy(alternateLiveFormats = false.takeIf { enabled }) })
+                    }
                 }
             }
             OwnTVButton(

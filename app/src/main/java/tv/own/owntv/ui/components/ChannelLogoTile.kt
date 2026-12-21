@@ -25,10 +25,12 @@ fun ChannelLogoTile(
     imageModifier: Modifier = Modifier.fillMaxSize(),
     fill: Color = OwnTVTheme.colors.surfaceContainerLowest,
     contentScale: ContentScale = ContentScale.Fit,
+    playlistLogoUrl: String? = null,
+    sourceId: Long? = null,
     fallback: @Composable () -> Unit,
 ) {
     Box(modifier = modifier.background(fill), contentAlignment = Alignment.Center) {
         ChannelLogoImage(model = logoUrl, contentDescription = null, contentScale = contentScale,
-            modifier = imageModifier, fallback = fallback)
+            modifier = imageModifier, playlistLogoUrl = playlistLogoUrl, sourceId = sourceId, fallback = fallback)
     }
 }

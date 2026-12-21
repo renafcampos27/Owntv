@@ -21,9 +21,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import tv.own.owntv.R
 import tv.own.owntv.ui.components.OwnTVSpinner
 import tv.own.owntv.ui.theme.LocalActionSurface
@@ -43,24 +40,35 @@ internal fun TvAvoPlayerHud(
     modifier: Modifier,
     visibility: PlayerHudVisibility,
     compactInformation: (@Composable () -> Unit)? = null,
+    waitingForRecentChannel: StateFlow<Boolean>? = null,
+    selectingLiveEngine: Boolean = false,
+    silentFormatOpening: StateFlow<Boolean>? = null,
 ) {
     val requested by player.playbackRequested.collectAsStateWithLifecycle()
     val buffering by player.buffering.collectAsStateWithLifecycle()
-    val error by player.error.collectAsStateWithLifecycle()
+    val engineError by player.error.collectAsStateWithLifecycle()
     val meta by player.currentMeta.collectAsStateWithLifecycle()
-    val waiting by remember(reopenSeconds) {
-        reopenSeconds?.map { it > 0 }?.distinctUntilChanged() ?: flowOf(false)
-    }.collectAsStateWithLifecycle(false)
+    val waiting = waitingForRecentChannel?.collectAsStateWithLifecycle()?.value == true
+    val openingPending = selectingLiveEngine || waiting
+    val silentOpening = silentFormatOpening?.collectAsStateWithLifecycle()?.value == true
+    val seconds = reopenSeconds?.collectAsStateWithLifecycle()?.value ?: 0
+    val error = engineError.takeUnless { openingPending }
     val visible = visibility.informationVisible
     var activity by remember { mutableIntStateOf(0) }
     val showControls = visible || !requested || error != null
     val catchFocus = remember { FocusRequester() }
     val canZap = onChannelUp != null && onChannelDown != null
-    val toggle: () -> Unit = { if (error != null) player.retry() else player.togglePlayPause(); visibility.showInformation(); activity++ }
+    val toggle: () -> Unit = {
+        if (!selectingLiveEngine && waitingForRecentChannel?.value != true) {
+            if (error != null) player.retry() else player.togglePlayPause()
+        }
+        visibility.showInformation()
+        activity++
+    }
 
     BackHandler(enabled = !inert, onBack = onBack)
-    LaunchedEffect(visible, requested, buffering, waiting, error, inert, activity) {
-        if (visible && requested && !buffering && !waiting && error == null && !inert) {
+    LaunchedEffect(visible, requested, buffering, openingPending, error, inert, activity) {
+        if (visible && requested && !buffering && !openingPending && error == null && !inert) {
             delay(4_500)
             visibility.hideInformation()
         }
@@ -88,10 +96,16 @@ internal fun TvAvoPlayerHud(
                 TvAvoAction.PREVIOUS -> { onChannelUp?.invoke(); visibility.showInformation(); true }
                 TvAvoAction.TOGGLE -> { if (event.nativeKeyEvent.repeatCount == 0) toggle(); true }
                 TvAvoAction.PLAY -> {
-                    if (event.nativeKeyEvent.repeatCount == 0) { if (error != null) player.retry() else player.play() }
+                    if (event.nativeKeyEvent.repeatCount == 0 && !selectingLiveEngine && waitingForRecentChannel?.value != true) {
+                        if (error != null) player.retry() else player.play()
+                    }
                     visibility.showInformation(); true
                 }
-                TvAvoAction.PAUSE -> { player.pause(); visibility.showInformation(); true }
+                TvAvoAction.PAUSE -> {
+                    if (!selectingLiveEngine && waitingForRecentChannel?.value != true) player.pause()
+                    visibility.showInformation()
+                    true
+                }
             }
         }) {
             Box(Modifier.fillMaxSize().focusRequester(catchFocus).focusable())
@@ -120,7 +134,15 @@ internal fun TvAvoPlayerHud(
                     }
                 }
             }
-            if (error == null && (buffering || waiting)) OwnTVSpinner(sizeDp = 56, modifier = Modifier.align(Alignment.Center))
+            if (error == null && (buffering || openingPending) && !silentOpening) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    OwnTVSpinner(sizeDp = 56)
+                    if (waiting && seconds > 0) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(stringResource(R.string.player_reopen_wait, seconds), color = Color.White)
+                    }
+                }
+            }
         }
     }
 }

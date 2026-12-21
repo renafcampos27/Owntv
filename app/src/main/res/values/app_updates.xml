@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_update_automatic_title">Update automatically</string>
+    <string name="app_update_automatic_description">Check for updates at startup once every 15 days. Download new versions automatically. Installation waits if a recording is running or due soon. Android may ask for confirmation.</string>
+    <string name="app_update_automatic_status">Automatic updates: %1$s</string>
+    <string name="app_update_in_progress">Updating OwnTV</string>
+    <string name="app_update_installing">Installing version %1$s…</string>
+    <string name="app_update_ready">Update ready to install</string>
+    <string name="app_update_permission_needed">Allow OwnTV to install apps from this source in Android settings. The update is ready.</string>
+    <string name="app_update_open_permissions">Open Android settings</string>
+    <string name="app_update_confirmation">Android needs confirmation to install this update.</string>
+    <string name="app_update_continue">Continue installation</string>
+    <string name="app_update_success">OwnTV updated</string>
+    <string name="app_update_success_version">Version %1$s</string>
+</resources>

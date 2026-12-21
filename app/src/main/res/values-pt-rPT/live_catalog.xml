@@ -3,8 +3,8 @@
     <string name="common_nav_downloads">Gravações</string>
     <string name="content_downloads_title">Gravações</string>
     <string name="search_hint">Pesquisar canais…</string>
-    <string name="settings_movies_series_player">Reprodutor de vídeo gravado</string>
-    <string name="settings_movies_player_description">Reprodutor utilizado para vídeo gravado. O direto e o diferido mantêm as suas próprias definições de reprodução.</string>
+    <string name="settings_movies_series_player">Reprodutor de diferidos e gravações</string>
+    <string name="settings_movies_player_description">Escolhe o reprodutor interno para diferidos e gravações. O direto tem uma definição própria.</string>
     <string name="settings_content_menus_description">Reordenar as ações dos menus de canais</string>
     <string name="settings_browsing_description">Memorizar a última categoria e o último canal de TV</string>
     <string name="settings_browsing_description_full">Escolhe onde abre a lista de canais quando regressas.</string>
@@ -21,7 +21,7 @@
     <string name="more_spine_favorites_summary">Canais</string>
     <string name="settings_afr_pause_description">No vídeo gravado, aguardar após mudar o modo do ecrã para evitar iniciar durante a transição HDMI. Mudanças sem interrupção não fazem pausa.</string>
     <string name="settings_afr_resolution_description">Permitir mudanças de resolução do ecrã durante a reprodução de vídeo gravado.</string>
-    <string name="settings_reset_player_choices_description">Repor as escolhas guardadas do reprodutor de vídeo gravado. As escolhas dos canais em direto são mantidas.</string>
+    <string name="settings_reset_player_choices_description">Repor as escolhas do reprodutor para diferidos e gravações. As escolhas dos canais em direto são mantidas.</string>
     <string name="settings_reset_saved_zoom_description">Limpar as escolhas de zoom guardadas para as próximas aberturas. A imagem atual mantém-se.</string>
     <string name="settings_reset_saved_zoom_confirm_description">As escolhas guardadas são limpas para as próximas aberturas, que usam o zoom predefinido. A imagem atual mantém-se. Uma nova escolha de zoom no leitor volta a guardar este item. Os volumes guardados são mantidos.</string>
     <string name="settings_reset_saved_volume_description">Repor os volumes guardados para o volume predefinido.</string>

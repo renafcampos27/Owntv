@@ -47,6 +47,54 @@ class NowPlayingTitleLoaderTest {
         }
     }
 
+    @Test fun `reopening and scrolling refresh expired titles including cached blanks`() = runBlocking {
+        withTimeout(2_000) {
+            var minute = 1L
+            val reads = mutableListOf<List<Long>>()
+            val published = kotlinx.coroutines.channels.Channel<Map<Long, String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val loader = NowPlayingTitleLoader(CoroutineScope(coroutineContext), 20, load = { rows ->
+                val ids = rows.map { it.id }
+                reads += ids
+                ids.filter { it != 2L || minute > 1 }.associateWith { "Programme $minute" }
+            }, publish = { published.trySend(it) }, ensureDelayMs = 0, minute = { minute })
+            loader.ensure(listOf(channel(1), channel(2)))
+            assertEquals(mapOf(1L to "Programme 1", 2L to ""), published.receive())
+
+            minute++
+            loader.refresh(listOf(channel(1)))
+            assertEquals("Programme 2", published.receive()[1L])
+            loader.ensure(listOf(channel(1), channel(2)), includeStale = true)
+            assertEquals("Programme 2", published.receive()[2L])
+            loader.ensure(listOf(channel(1), channel(2)), includeStale = true)
+            yield()
+            assertEquals(listOf(listOf(1L, 2L), listOf(1L), listOf(2L)), reads)
+        }
+    }
+
+    @Test fun `scrolling during a minute refresh preserves it and resolves the new rows`() = runBlocking {
+        withTimeout(2_000) {
+            val refreshing = CompletableDeferred<Unit>()
+            val finishRefresh = CompletableDeferred<Unit>()
+            val finished = CompletableDeferred<Map<Long, String>>()
+            var value = "previous"
+            val loader = NowPlayingTitleLoader(CoroutineScope(coroutineContext), 20, load = { rows ->
+                if (value == "current" && rows.any { it.id == 1L }) {
+                    refreshing.complete(Unit)
+                    finishRefresh.await()
+                }
+                rows.associate { it.id to value }
+            }, publish = { if (2L in it) finished.complete(it) }, ensureDelayMs = 0)
+            loader.ensure(listOf(channel(1)))
+            yield()
+            value = "current"
+            loader.refresh(listOf(channel(1)))
+            refreshing.await()
+            loader.ensure(listOf(channel(2)), includeStale = true)
+            finishRefresh.complete(Unit)
+            assertEquals(mapOf(1L to "current", 2L to "current"), finished.await())
+        }
+    }
+
     @Test fun `a failed query is retried instead of cached as no guide`() = runBlocking {
         withTimeout(2_000) {
             val published = mutableListOf<Map<Long, String>>()

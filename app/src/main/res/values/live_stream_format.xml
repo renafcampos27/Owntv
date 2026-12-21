@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_live_format">Stream format</string>
+    <string name="player_live_format_hls">HLS</string>
+    <string name="player_live_format_ts">Direct TS</string>
+    <string name="player_live_format_chip">Format · %1$s</string>
+    <string name="player_live_format_opening">Opening in %1$s…</string>
+    <string name="settings_live_format_attempt">Time per HLS/TS attempt</string>
+    <string name="settings_live_format_attempt_desc">Opening deadline before OwnTV retries. Short values can time out before the first frame.</string>
+    <string name="settings_channel_alternate_formats">Automatic HLS/TS recovery</string>
+    <string name="settings_channel_alternate_formats_desc">Tries both formats on eligible channels. A quick return within the same channel group starts in TS.</string>
+    <string name="player_alternative_version_playing">Playing an alternative version of %1$s</string>
+    <string name="settings_live_format_attempt_player_default">0 s (player default)</string>
+    <string name="settings_live_format_attempt_seconds">%1$d s</string>
+    <string name="settings_live_format_attempt_decimal_seconds">%1$s s</string>
+    <string name="settings_live_initial_format">Initial live format</string>
+    <string name="settings_live_initial_format_desc">Order used by the built-in player on compatible channels. Applies on the next opening.</string>
+    <string name="settings_live_ts_first">TS first</string>
+    <string name="settings_live_hls_first">HLS first</string>
+    <string name="settings_live_hls_strict">HLS only</string>
+    <string name="settings_live_ts_first_desc">Up to 2 TS attempts, then 3 HLS attempts. Timeout per attempt: %1$s.</string>
+    <string name="settings_live_hls_first_desc">Up to 3 HLS attempts, then 3 TS attempts. Quick returns can start in TS. Timeout per attempt: %1$s.</string>
+    <string name="settings_live_hls_strict_desc">Up to 3 HLS attempts on compatible channels. Timeout per attempt: %1$s.</string>
+</resources>

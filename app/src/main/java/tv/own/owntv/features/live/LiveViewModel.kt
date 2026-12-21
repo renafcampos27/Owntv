@@ -17,9 +17,13 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.cachedIn
 import tv.own.owntv.core.network.StreamHeaders
+import tv.own.owntv.core.player.enginePinKey
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.Flow
@@ -68,6 +72,7 @@ import tv.own.owntv.core.database.dao.HistoryDao
 import tv.own.owntv.core.database.dao.ProfileDao
 import tv.own.owntv.core.database.dao.SourceDao
 import tv.own.owntv.core.database.dao.resolveExistingProfileId
+import tv.own.owntv.core.database.transaction
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.CategoryEntity
 import tv.own.owntv.core.database.entity.ContentOrderEntity
@@ -82,6 +87,7 @@ import tv.own.owntv.core.parser.XtEpgEntry
 import tv.own.owntv.core.parser.XtreamClient
 import tv.own.owntv.core.repository.activeSourceIds
 import tv.own.owntv.core.repository.activeProfileSources
+import tv.own.owntv.core.settings.LiveInitialFormat
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.player.LiveProgramme
 import tv.own.owntv.player.LiveStreamQuirks
@@ -151,6 +157,8 @@ class LiveViewModel(
     private var retainedLocalCopy: LocalCopy? = null
     private var localCopyExpiry: Job? = null
     private var appForeground = false
+    private data class BackgroundMpvTune(val owner: CatchupOwner, val requested: Boolean)
+    private var backgroundMpvTune: BackgroundMpvTune? = null
     private var expiredLocalPrompt: Pair<Long, ChannelEntity>? = null
     private var localAbsolutePositionMs: Long? = null
     private var skipLocalResumeId: Long? = null
@@ -232,7 +240,8 @@ class LiveViewModel(
             _previewChannel.value?.id == prompted.id) goLiveFromLocalCopy(prompted)
     }
 
-    fun onForeground(suppressResume: Boolean) {
+    /** True when the live tuner owns this return, so ExoPlayer skips its independent restore. */
+    fun onForeground(suppressResume: Boolean): Boolean {
         appForeground = true
         expireLocalCopy(resumePrompt = !suppressResume)
         // Never open a replacement stream in the background or for a different active profile.
@@ -241,6 +250,67 @@ class LiveViewModel(
         if (expired != null && !suppressResume && expired.first == ctx.value.profileId &&
             expired.second.sourceId in ctx.value.sourceIds && _previewChannel.value?.id == expired.second.id) {
             goLiveFromLocalCopy(expired.second)
+        }
+        val resume = backgroundMpvTune ?: return false
+        if (suppressResume || !ownsBackgroundMpvTune(resume)) {
+            backgroundMpvTune = null
+            return false
+        }
+        if (channelRecoveryJob?.isActive != true) resumeMpv(resume)
+        return true
+    }
+
+    private fun ownsBackgroundMpvTune(resume: BackgroundMpvTune): Boolean =
+        backgroundMpvTune === resume && fullscreenTuneRequested && acceptsCatchup(resume.owner) &&
+            _playingChannel.value?.let { it.id == resume.owner.channelId && it.sourceId == resume.owner.sourceId } == true
+
+    private fun resumeMpv(resume: BackgroundMpvTune) {
+        val owner = resume.owner
+        val foregroundRevision = player.playbackRequestRevision.value
+        channelRecoveryJob = liveTuner.launch {
+            suspend fun stillSelected(): Boolean =
+                currentProfileId() == owner.profileId && appForeground && ownsBackgroundMpvTune(resume)
+
+            try {
+                if (!stillSelected()) return@launch
+                val requestBeforeRelease = if (player.playbackRequestRevision.value == foregroundRevision) {
+                    resume.requested
+                } else {
+                    player.playbackRequested.value
+                }
+                val shouldPlay = coroutineScope {
+                    val retirement = async(start = CoroutineStart.UNDISPATCHED) { player.stopAndAwaitRelease() }
+                    val retirementRevision = player.playbackRequestRevision.value
+                    if (!retirement.await()) null
+                    else if (player.playbackRequestRevision.value == retirementRevision) requestBeforeRelease
+                    else player.playbackRequested.value
+                }
+                if (!stillSelected()) return@launch
+                if (shouldPlay == null) {
+                    _failedLiveTuneId.value = owner.generation
+                    return@launch
+                }
+                // Keep a deliberate Pause on screen without opening a new provider stream.
+                if (!shouldPlay) player.playbackRequested.first { it }
+                if (!stillSelected()) return@launch
+                val channel = channelDao.getById(owner.channelId)?.takeIf { it.sourceId == owner.sourceId }
+                val source = sourceDao.getById(owner.sourceId)
+                if (channel == null || source == null || !isVisibleToActiveProfile(channel) ||
+                    (settings.externalPlayerLive.first() && channel.drmConfig == null)) {
+                    if (stillSelected()) _failedLiveTuneId.value = owner.generation
+                    return@launch
+                }
+                if (!stillSelected()) return@launch
+                _playingChannel.value = channel
+                _previewChannel.value = channel
+                start(channel, source, choiceId = owner.generation, resumeOnMpv = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (appForeground && ownsBackgroundMpvTune(resume)) _failedLiveTuneId.value = owner.generation
+            } finally {
+                if (appForeground && backgroundMpvTune === resume) backgroundMpvTune = null
+            }
         }
     }
 
@@ -397,6 +467,24 @@ class LiveViewModel(
 
     fun onBackground() {
         appForeground = false
+        val channel = _playingChannel.value
+        val saved = when {
+            channel != null && fullscreenTuneRequested && !_catchupActive.value &&
+                localSession == null && player.isLiveContent && liveTuner.ownsMpvPlayback(channel) ->
+                BackgroundMpvTune(catchupOwner(channel), player.foregroundRestorePlaybackRequested)
+            else -> backgroundMpvTune?.takeIf(::ownsBackgroundMpvTune)
+        }
+        clearPlaybackOnExit()
+        backgroundMpvTune = saved?.let { it.copy(owner = it.owner.copy(generation = tuneSelection.current)) }
+    }
+
+    fun onProfilePickerOpened() {
+        expiredLocalPrompt = null
+        liveTuner.clearFormatSelection()
+        clearPlaybackOnExit()
+    }
+
+    private fun clearPlaybackOnExit() {
         epgEdits.invalidate()
         if (!externalHandedOff) cancelExternalLaunch()
         // Search filters belong to this foreground session, not the next app opening.
@@ -1246,6 +1334,10 @@ class LiveViewModel(
         _selected.value = key
     }
 
+    private val initialCategoryRestore: Job
+
+    internal suspend fun awaitInitialCategoryRestore() = initialCategoryRestore.join()
+
     init {
         // Persist the selected category (debounced — the rail fires select() on focus as you scroll).
         viewModelScope.launch {
@@ -1256,7 +1348,7 @@ class LiveViewModel(
         // Restore it once at startup — but only while still on the default (don't yank a user who already
         // navigated). A saved folder is honoured only once it actually exists in this profile's rail.
         // Gated by "Remember last category — Live TV" (Settings → Browsing & lists), on by default.
-        viewModelScope.launch {
+        initialCategoryRestore = viewModelScope.launch {
             if (!settings.rememberCategoryLive.first()) return@launch
             val saved = parseLiveKey(settings.lastLiveCategory.first()) ?: return@launch
             // A saved Folder/Custom is honoured only while it still exists in this profile's rail —
@@ -1293,8 +1385,8 @@ class LiveViewModel(
         _search.value = query
     }
 
-    fun onChannelFocused(channel: ChannelEntity) {
-        _previewArmed.value = true // a real user focus — the in-pane preview may now play
+    fun onChannelFocused(channel: ChannelEntity, armPreview: Boolean = true) {
+        _previewArmed.value = armPreview
         _previewChannel.value = channel
     }
 
@@ -1316,6 +1408,16 @@ class LiveViewModel(
                 resolver = streamUrlResolver, forceMpvStore = forceMpvStore,
                 label = ::channelNumberLabel, sourceLookup = ::getSource,
                 backToLiveEdge = ::clearTimeshift,
+                liveFormatGroup = { ChannelAlternatives.key(it.name) },
+                formatRecoveryExhausted = ::recoverExhaustedVersion,
+                recoveryStopped = { channel, choice ->
+                    if (choice != null && tuneSelection.owns(choice)) {
+                        tv.own.owntv.player.FailedChannelAttempts.record(channel.name,
+                            if (liveTuner.liveOnExo.value) previewEngine.errorInfo.value?.raw else player.errorInfo.value?.raw)
+                        recoveryAttempts.cancel()
+                        _failedLiveTuneId.value = choice
+                    }
+                },
                 openedOwned = { channel, choice -> recoveryAttempts.complete(choice, channel.sourceId, channel.id, true) },
                 abandoned = { channel, choice ->
                     if (choice != null && tuneSelection.owns(choice)) {
@@ -1323,7 +1425,18 @@ class LiveViewModel(
                             if (liveTuner.liveOnExo.value) previewEngine.errorInfo.value?.raw else player.errorInfo.value?.raw)
                         recoveryFailedId = channel.id
                         recoveryAttempts.complete(choice, channel.sourceId, channel.id, false)
-                        if (!tryingChannelVersions) _failedLiveTuneId.value = choice
+                        if (!tryingChannelVersions && (liveInitialFormat.value == LiveInitialFormat.HLS_ONLY ||
+                                liveTuner.temporaryFormat(channel) == null)) _failedLiveTuneId.value = choice
+                    }
+                },
+                reopenRefused = { channel, choice, _, seconds ->
+                    if (choice != null && tuneSelection.owns(choice)) {
+                        _playingChannel.value = channel
+                        recoveryAttempts.cancel()
+                        _failedLiveTuneId.value = choice
+                        android.widget.Toast.makeText(appContext,
+                            appContext.getString(tv.own.owntv.R.string.player_reopen_wait, seconds),
+                            android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
             ),
@@ -1532,6 +1645,43 @@ class LiveViewModel(
         }
     }
     val recentChannelWaitSeconds: StateFlow<Int> = liveTuner.recentChannelWaitSeconds
+    val waitingForRecentChannel: StateFlow<Boolean> = liveTuner.waitingForRecentChannel
+    val requestedLiveFormat = liveTuner.requestedFormat
+    val liveInitialFormat = settings.liveInitialFormat.stateIn(viewModelScope, SharingStarted.Eagerly, LiveInitialFormat.DEFAULT)
+    val silentFormatOpening = liveTuner.silentFormatOpening
+
+    private val exhaustedPlaybackVersions = mutableSetOf<Long>()
+    private val _alternativeVersionNotice = MutableStateFlow<Long?>(null)
+    val alternativeVersionNotice = _alternativeVersionNotice.asStateFlow()
+
+    private fun recoverExhaustedVersion(channel: ChannelEntity, choice: Long?): Boolean {
+        if (choice == null || !tuneSelection.owns(choice) || !fullscreenTuneRequested || !appForeground) return false
+        viewModelScope.launch {
+            kotlinx.coroutines.yield()
+            if (!tuneSelection.owns(choice) || !fullscreenTuneRequested) return@launch
+            val selection = liveChannelSelection
+            cancelChannelRecovery()
+            playChannel(channel, explicitVersion = selection?.explicitVersion == true,
+                forceExo = selection?.forceExo == true, skipInitial = true)
+        }
+        return true
+    }
+
+    suspend fun hasLiveFormatChoice(channel: ChannelEntity): Boolean =
+        liveTuner.offersManualFormat(channel, getSource(channel.sourceId))
+
+    fun chooseLiveFormat(channel: ChannelEntity, format: tv.own.owntv.core.settings.ChannelStreamFormat) {
+        if (!fullscreenTuneRequested || _playingChannel.value?.let { it.id == channel.id && it.sourceId == channel.sourceId } != true ||
+            _localTimeshift.value || _catchupActive.value || timeshift.isRewound ||
+            liveInitialFormat.value == LiveInitialFormat.HLS_ONLY) return
+        if (waitingForRecentChannel.value && liveTuner.temporaryFormat(channel) == format) return
+        val currentFormat = requestedLiveFormat.value ?: liveTuner.temporaryFormat(channel)
+        val selection = liveChannelSelection
+        cancelChannelRecovery()
+        playChannel(channel, explicitVersion = selection?.explicitVersion == true, forceExo = selection?.forceExo == true,
+            format = format, immediateFormatSwitch = format != currentFormat)
+    }
+    internal fun hasReopenRetry(channel: ChannelEntity): Boolean = liveTuner.hasReopenRetry(channel)
     val zapChannels: StateFlow<List<ChannelEntity>> = zapList.channels
     val zapListTitle: StateFlow<String?> = zapList.title
     val zapListKey: StateFlow<LiveKey?> = zapList.key
@@ -1667,6 +1817,9 @@ class LiveViewModel(
     // Engine routing can suspend. A delayed browse preview must not overtake a fullscreen choice.
     private var fullscreenTuneRequested = false
     val liveOnExo: StateFlow<Boolean> = liveTuner.liveOnExo
+    val liveVideoEngine = liveTuner.videoEngine
+    // The startup uses ExoPlayer and rejects an engine toggle until the tune is routed.
+    private val _startupExoSelection = MutableStateFlow<Long?>(null)
 
     // Apply the "Preview audio" toggle to a preview that is ALREADY playing — it used to take effect only
     // on the next tune, so turning it off left the current channel audible until focus moved. Never while
@@ -1707,15 +1860,10 @@ class LiveViewModel(
         if (localSession != null) { disposeLocalTimeshift(); liveTuner.stopExo(); player.stop() }
         fullscreenTuneRequested = false
         cancelChannelRecovery()
-        liveTuner.detach()
+        liveTuner.detach(keepPreview = livePreviewEnabled.value)
         // Leaving full-screen ends the rewind: the archive stream is torn down with the player, and the
         // 1 Hz "behind live" ticker would otherwise keep running against nothing for the rest of the session.
         clearTimeshift()
-        // With the in-pane preview enabled, the preview pane re-takes the ExoPlayer engine on the next
-        // focus and re-applies the preview mute — so we can leave it running here. But when live preview
-        // is OFF, nothing ever re-takes it, and the engine would keep decoding the (unmuted) channel's
-        // audio in the background after exit. Stop it so leaving fullscreen actually silences the stream.
-        if (!livePreviewEnabled.value) liveTuner.stopExo()
     }
 
     fun clearLiveOnExo() {
@@ -1764,17 +1912,60 @@ class LiveViewModel(
         }
     }
 
+    private suspend fun fallbackPlaybackKeys(
+        channels: List<ChannelEntity>,
+        profileId: Long,
+        forceExo: Boolean,
+    ): Map<Long, ChannelFallbackPlayback> {
+        val source = getSource(channels.first().sourceId) ?: return emptyMap()
+        // A portal command can resolve to a new URL at tune time.
+        if (streamUrlResolver.needsResolve(source)) return emptyMap()
+        val configs = settings.channelPlaybackConfigs.first()
+        val legacyTs = settings.manualTsChannels.first()
+        val mpvPins = if (forceExo) emptySet() else forceMpvStore.urls.first()
+        val exoPins = if (forceExo) emptySet() else forceMpvStore.exoUrls.first()
+        val prefs = database.playbackPrefsDao()
+        return channels.associate { channel ->
+            val options = configs.firstOrNull { it.channel.matches(channel) }?.options
+            val savedTs = legacyTs.any { it.matches(channel) }
+            val manualTs = options?.directTs(savedTs) ?: savedTs
+            val contentKey = enginePinKey(channel.sourceId, MediaType.LIVE.name, channel.remoteId) ?: channel.streamUrl
+            val pin = when {
+                forceExo || options?.engine != null || manualTs -> null
+                contentKey in mpvPins -> true
+                contentKey in exoPins -> false
+                channel.streamUrl in mpvPins -> true
+                channel.streamUrl in exoPins -> false
+                else -> null
+            }
+            val remembered = prefs.get(profileId, contentKey)
+            channel.id to ChannelFallbackPlayback(
+                url = channel.streamUrl,
+                headers = StreamHeaders.decode(StreamHeaders.forSource(source, channel.httpHeaders)),
+                drm = channel.drmConfig,
+                manifest = channel.manifestType,
+                directSource = channel.directSource,
+                options = options,
+                manualTs = manualTs,
+                enginePin = pin,
+                audioDelayMs = options?.audioDelayMs ?: remembered?.audioDelayMs,
+                zoomMode = remembered?.zoomMode,
+            )
+        }
+    }
+
     /** Open a channel fullscreen, preserving the browse context it was launched from. The channel's
      *  provider category is metadata (used by [previewCategoryName]); it must not replace Favorites,
      *  History, All, a custom category, or the provider folder the user is actually browsing. */
-    fun watchFullscreen(channel: ChannelEntity, list: List<ChannelEntity>, explicitVersion: Boolean = false, pagedBrowse: Boolean = false) {
+    fun watchFullscreen(channel: ChannelEntity, list: List<ChannelEntity>, explicitVersion: Boolean = false,
+        pagedBrowse: Boolean = false, forceExo: Boolean = false) {
         _previewChannel.value = channel
         // Opened with no browse list behind it — the catch-up programme dialog does exactly this. Without
         // a zap list, CH+/CH− and the channel-list button are dead for the rest of the session, so rebuild
         // the channel's own category the way the Guide/Search path does.
         if (list.none { matchesChannelRow(it, channel) }) {
             zapList.armFor(channel)
-            ensurePlaying(channel, explicitVersion)
+            ensurePlaying(channel, explicitVersion, forceExo)
             return
         }
         val key = _selected.value
@@ -1788,7 +1979,7 @@ class LiveViewModel(
             adjacent = if (pagedBrowse) activeBrowseArgs?.let(::browseWindowLoader) else null,
             revision = { catalogRevision.value },
         )
-        ensurePlaying(channel, explicitVersion)
+        ensurePlaying(channel, explicitVersion, forceExo)
     }
 
     /** Tune a channel picked outside the Live TV list — the Guide, or a Search result (F05). Same as
@@ -1800,22 +1991,36 @@ class LiveViewModel(
      *  ExoPlayer→mpv ladder, compatibility-mode pins, learned stream quirks, the per-playlist
      *  pre-buffer and the external-player toggle apply however the channel was found. */
     fun watchFromGuide(channel: ChannelEntity) {
+        val owner = ctx.value.profileId
         zapList.armFor(channel)
         ensurePlaying(channel)
-        recordLiveHistory(channel, immediate = true)
+        recordLiveHistory(channel, owner, immediate = true)
     }
 
-    /** Zap to the neighbouring channel ([delta] = +1 down / -1 up) — see [LiveZapList.next] for how
-     *  the target is chosen. [ensurePlaying], reached through [zapTo], cancels any pending rebuild. */
+    /** A CH+/CH− step may suspend at the edge of the current list window. */
     private var adjacentZapJob: Job? = null
     fun zap(delta: Int) {
+        if (!appForeground) return
         cancelChannelRecovery()
-        adjacentZapJob?.cancel()
-        adjacentZapJob = viewModelScope.launch {
-            try { zapList.nextAvailable(delta)?.let { zapTo(it) } }
+        adjacentZapJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val next = try {
+                    zapList.nextAvailable(delta)
+                } finally {
+                    // Hand off before zapTo can cancel pending work as part of starting the tune.
+                    if (adjacentZapJob === coroutineContext[Job]) adjacentZapJob = null
+                }
+                ensureActive()
+                if (appForeground && next != null) zapTo(next)
+            }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.channel_recovery_failed, android.widget.Toast.LENGTH_LONG).show() }
+            catch (_: Exception) {
+                ensureActive()
+                if (appForeground) android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.channel_recovery_failed,
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
         }
+        adjacentZapJob?.start()
     }
 
     private fun browseWindowLoader(args: Args): suspend (Long, Int) -> ZapWindow? {
@@ -2151,7 +2356,7 @@ class LiveViewModel(
                 fullscreenReturnChannel = channel
                 _previewChannel.value = channel
                 _previewArmed.value = false
-                recordLiveHistory(channel, immediate = true)
+                recordLiveHistory(channel, profileId, immediate = true)
             }
         }
     }
@@ -2163,12 +2368,19 @@ class LiveViewModel(
      *  full **mpv** player ONLY if ExoPlayer **errors** (a stream it can't open) — never just
      *  because it's still loading (clicking OK before the preview is ready used to drop to mpv and
      *  stick on a black screen for HLS). */
-    fun ensurePlaying(channel: ChannelEntity, explicitVersion: Boolean = false) {
+    fun ensurePlaying(channel: ChannelEntity, explicitVersion: Boolean = false, forceExo: Boolean = false) {
         tv.own.owntv.player.ZapTiming.shared.clear()
-        startSelectedChannel(channel, explicitVersion)
+        startSelectedChannel(channel, explicitVersion, forceExo)
     }
 
-    private fun startSelectedChannel(channel: ChannelEntity, explicitVersion: Boolean = false) {
+    private fun startSelectedChannel(
+        channel: ChannelEntity,
+        explicitVersion: Boolean = false,
+        forceExo: Boolean = false,
+        returnFromArchive: Boolean = false,
+    ) {
+        val selection = LiveChannelSelection(channel.sourceId, channel.id, explicitVersion, forceExo)
+        if (liveChannelSelection == selection && waitingForRecentChannel.value) return
         rememberLocalPosition()
         if (liveOnExo.value) previewEngine.deferCurrentTune()
         fullscreenTuneRequested = true
@@ -2178,13 +2390,20 @@ class LiveViewModel(
         // tune would land half a second later and drag the user off the channel they just chose.
         pendingZapTuneJob?.cancel()
         pendingZapTuneJob = null
-        playChannel(channel, explicitVersion)
+        playChannel(channel, explicitVersion, forceExo, returnFromArchive = returnFromArchive)
     }
 
     private suspend fun getSource(sourceId: Long): tv.own.owntv.core.database.entity.SourceEntity? =
         sourceById[sourceId] ?: sourceDao.getById(sourceId)
 
     private val tuneSelection = TuneSelection()
+    private data class LiveChannelSelection(
+        val sourceId: Long,
+        val channelId: Long,
+        val explicitVersion: Boolean,
+        val forceExo: Boolean,
+    )
+    private var liveChannelSelection: LiveChannelSelection? = null
     val catchupContext = combine(ctx, tuneSelection.revision) { c, generation -> Triple(c.profileId, generation, c.sourceIds) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Triple(ctx.value.profileId, tuneSelection.current, ctx.value.sourceIds))
 
@@ -2207,8 +2426,14 @@ class LiveViewModel(
         fullscreenTuneRequested && tuneSelection.owns(choice) && _failedLiveTuneId.value == choice
 
     fun cancelChannelRecovery() {
+        backgroundMpvTune = null
+        adjacentZapJob?.cancel()
+        adjacentZapJob = null
+        liveChannelSelection = null
+        _startupExoSelection.value = null
         _localResumeChannel.value = null
         _failedLiveTuneId.value = null
+        _alternativeVersionNotice.value = null
         tryingChannelVersions = false
         recoveryFailedId = null
         recoveryAttempts.cancel()
@@ -2227,11 +2452,24 @@ class LiveViewModel(
 
     private fun cancelOpeningJobs() = liveTuner.cancelOpening()
 
-    private fun playChannel(requestedChannel: ChannelEntity, explicitVersion: Boolean = false) {
+    private fun playChannel(
+        requestedChannel: ChannelEntity,
+        explicitVersion: Boolean = false,
+        forceExo: Boolean = false,
+        format: tv.own.owntv.core.settings.ChannelStreamFormat? = null,
+        returnFromArchive: Boolean = false,
+        skipInitial: Boolean = false,
+        immediateFormatSwitch: Boolean = false,
+    ) {
+        if (skipInitial) exhaustedPlaybackVersions.add(requestedChannel.id)
+        else exhaustedPlaybackVersions.clear()
+        liveChannelSelection = LiveChannelSelection(requestedChannel.sourceId, requestedChannel.id, explicitVersion, forceExo)
         cancelExternalLaunch()
         _playingChannel.value = requestedChannel
         fullscreenTuneRequested = true
         val tuneId = tuneSelection.current
+        val historyOwner = ctx.value.profileId
+        _startupExoSelection.value = tuneId.takeIf { forceExo }
         channelRecoveryJob?.cancel()
         cancelOpeningJobs()
         engineLog("choice tuneId=$tuneId channelId=${requestedChannel.id} timeMs=${android.os.SystemClock.elapsedRealtime()}")
@@ -2240,38 +2478,59 @@ class LiveViewModel(
             val original = channelDao.getById(requestedChannel.id) ?: return@launch
             tuneSelection.check(tuneId)
             val policy = customize.observe(ctx.first { it.profileId >= 0 }.profileId, MediaType.LIVE).first()
-            val channel = if (policy.prioritizeChannelVersions && !explicitVersion)
+            val manualFormat = (format ?: liveTuner.temporaryFormat(original))
+                .takeUnless { settings.liveInitialFormat.first() == LiveInitialFormat.HLS_ONLY }
+            val quickFormatReturn = liveTuner.quickFormatReturn(original) &&
+                liveTuner.automaticFormatsEnabled(original, getSource(original.sourceId))
+            val channel = if (!skipInitial && policy.prioritizeChannelVersions && !explicitVersion && manualFormat == null &&
+                !quickFormatReturn && !liveTuner.hasReopenRetry(original))
                 channelVersions(original).firstOrNull() ?: return@launch else original
             tuneSelection.check(tuneId)
             if (!isVisibleToActiveProfile(channel)) return@launch
+            val retryAfterRefusal = liveTuner.hasReopenRetry(channel)
             _playingChannel.value = channel
             closeLocalTimeshift()
             tuneSelection.check(tuneId)
-            if (offerLocalCopy(channel)) return@launch
+            if (!skipInitial && !returnFromArchive && manualFormat == null && !forceExo && !retryAfterRefusal && offerLocalCopy(channel)) return@launch
             val options = tv.own.owntv.features.settings.SimpleModePreferences.observe(appContext).first()
             tuneSelection.check(tuneId)
-            if (!options.channelRecovery || (externalPlayerOn.value && channel.drmConfig == null)) {
-                tuneChannel(channel)
+            if (!options.channelRecovery || (!forceExo && externalPlayerOn.value && channel.drmConfig == null)) {
+                if (skipInitial) _failedLiveTuneId.value = tuneId
+                else tuneChannel(channel, forceExo, historyOwner, format = manualFormat, returnFromArchive = returnFromArchive,
+                    immediateFormatSwitch = immediateFormatSwitch)
                 return@launch
             }
             val profile = ctx.first { it.profileId >= 0 }
             tuneSelection.check(tuneId)
             tryingChannelVersions = true
             var attemptChannel = channel
+            val usesFormats = liveTuner.usesFormatTimeout(channel, getSource(channel.sourceId))
+            tuneSelection.check(tuneId)
             try {
                 val opened = tryChannelAlternatives(
                     initial = channel,
+                    skipInitial = skipInitial,
+                    usesEngineDeadline = { candidate ->
+                        liveTuner.usesFormatTimeout(candidate, getSource(candidate.sourceId))
+                    },
+                    initialUsesEngineDeadline = retryAfterRefusal || usesFormats || manualFormat != null,
                     timeoutMs = tv.own.owntv.features.settings.RecoveryTimeout.milliseconds(options.recoveryTimeoutSeconds),
                     alternatives = {
                         // Same source only: do not cross accounts, regions or playlist permissions.
                         val rows = loadVersionGroup(channel, policy)
                         tuneSelection.check(tuneId)
                         val visible = filterVisibleChannels(rows, profile, policy)
-                        val ordered = if (policy.prioritizeChannelVersions)
-                            ChannelVersionPolicy.ordered(visible.filter { ChannelVersionPolicy.groupKey(it, policy) == ChannelVersionPolicy.groupKey(channel, policy) }, policy)
-                        else if (policy.channelVersionGroups.isNotEmpty()) visible else ChannelAlternatives.ordered(channel, visible)
-                        if (explicitVersion) ChannelVersionPolicy.alternativesAfter(channel, visible, policy)
-                        else ordered.filter { it.id != channel.id }.distinctBy { it.streamUrl }
+                        val ordered = ChannelVersionPolicy.fallbackOrder(channel, visible, policy, explicitVersion)
+                        distinctChannelFallbacks(channel, ordered) { repeated ->
+                            try {
+                                fallbackPlaybackKeys(repeated, profile.profileId, forceExo)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Keep alternatives when their playback settings could not be compared.
+                                emptyMap()
+                            }
+                        }
                     },
                     attempt = { candidate ->
                         attemptChannel = candidate
@@ -2280,10 +2539,18 @@ class LiveViewModel(
                         }
                         tuneSelection.check(tuneId)
                         recoveryFailedId = null
+                        _playingChannel.value = candidate
                         val ticket = recoveryAttempts.begin(tuneId, candidate.sourceId, candidate.id)
                         try {
                             awaitChannelAttempt(ticket,
-                                start = { tuneChannel(candidate); tuneSelection.check(tuneId) },
+                                start = {
+                                    val started = tuneChannel(candidate, forceExo, historyOwner, allowReopenCooldown = !skipInitial && candidate.id == channel.id,
+                                        format = manualFormat.takeIf { candidate.id == channel.id },
+                                        immediateFormatSwitch = immediateFormatSwitch && candidate.id == channel.id,
+                                        returnFromArchive = returnFromArchive && candidate.id == channel.id)
+                                    tuneSelection.check(tuneId)
+                                    if (!started) throw kotlinx.coroutines.CancellationException()
+                                },
                                 observeErrors = {
                                     liveTuner.liveOnExo.flatMapLatest { if (it) previewEngine.errorInfo else player.errorInfo }.collect { info ->
                                         val session = tv.own.owntv.player.PlaybackSessionDiagnostics.state.value
@@ -2297,16 +2564,14 @@ class LiveViewModel(
                     },
                     failed = {
                         tuneSelection.requireCurrent(tuneId)
+                        exhaustedPlaybackVersions.add(attemptChannel.id)
                         if (recoveryFailedId != attemptChannel.id) tv.own.owntv.player.FailedChannelAttempts.record(attemptChannel.name,
                             if (liveTuner.liveOnExo.value) previewEngine.errorInfo.value?.raw else player.errorInfo.value?.raw)
                         cancelOpeningJobs()
                         previewEngine.stop()
                         player.stop()
                     },
-                    switching = { next ->
-                        tuneSelection.requireCurrent(tuneId)
-                        android.widget.Toast.makeText(appContext, appContext.getString(tv.own.owntv.R.string.channel_recovery_switching, next.name), android.widget.Toast.LENGTH_SHORT).show()
-                    },
+                    switching = { tuneSelection.requireCurrent(tuneId) },
                     isBackingOff = {
                         previewEngine.providerBackOff.value != null
                     },
@@ -2315,7 +2580,8 @@ class LiveViewModel(
                     },
                     shouldSkipAlternative = { candidate ->
                         val inBackOff = previewEngine.providerBackOff.value != null
-                        inBackOff || tv.own.owntv.player.LiveStreamQuirks.isHostBackingOff(candidate.streamUrl)
+                        candidate.id in exhaustedPlaybackVersions ||
+                            inBackOff || tv.own.owntv.player.LiveStreamQuirks.isHostBackingOff(candidate.streamUrl)
                     },
                     isWaitingForHandover = { liveTuner.waitingForRecentChannel.value },
                     playbackRequested = { liveTuner.playbackRequested() },
@@ -2329,6 +2595,13 @@ class LiveViewModel(
                     },
                 )
                 tuneSelection.check(tuneId)
+                if (opened && (skipInitial || attemptChannel.id != channel.id)) {
+                    _alternativeVersionNotice.value = tuneId
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(2_000L)
+                        _alternativeVersionNotice.compareAndSet(tuneId, null)
+                    }
+                }
                 if (!opened) {
                     _failedLiveTuneId.value = tuneId
                     android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.channel_recovery_failed, android.widget.Toast.LENGTH_LONG).show()
@@ -2343,30 +2616,44 @@ class LiveViewModel(
             } finally {
                 if (tuneSelection.owns(tuneId)) tryingChannelVersions = false
             }
+        }.also { job ->
+            if (forceExo) job.invokeOnCompletion { _startupExoSelection.compareAndSet(tuneId, null) }
         }
     }
 
-    private suspend fun tuneChannel(channel: ChannelEntity) {
+    private suspend fun tuneChannel(
+        channel: ChannelEntity,
+        forceExo: Boolean,
+        historyOwner: Long,
+        allowReopenCooldown: Boolean = true,
+        format: tv.own.owntv.core.settings.ChannelStreamFormat? = null,
+        returnFromArchive: Boolean = false,
+        immediateFormatSwitch: Boolean = false,
+    ): Boolean {
         closeLocalTimeshift()
         val tuneId = tuneSelection.current
         tuneSelection.check(tuneId)
-        val pid = currentProfileId() ?: return
+        val pid = currentProfileId() ?: return false
         tuneSelection.check(tuneId)
-        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao)) return
+        if (!tv.own.owntv.core.content.AdultCategoryClassifier.allows(pid, channel.categoryId, profileDao, categoryDao)) return false
         tuneSelection.check(tuneId)
         // Live TV set to play externally: hand the channel over instead of tuning an in-app engine.
         // History is still recorded, so the channel shows up in History/Recently watched either way.
         // #115 — a protected channel stays in-app whatever this setting says: no standard intent extra
         // carries a licence URL, so the external player would open it and fail immediately.
-        if (externalPlayerOn.value && channel.drmConfig == null) { playExternal(channel); return }
+        if (format == null && !forceExo && externalPlayerOn.value && channel.drmConfig == null) { playExternal(channel); return false }
         _previewChannel.value = channel
         clearTimeshift() // normal live = not timeshifted
         _catchupActive.value = false // tuning live ends any archive playback the HUD was showing
         val source = getSource(channel.sourceId)
         tuneSelection.check(tuneId)
-        liveTuner.start(channel, source, choiceId = tuneId)
+        if (format != null && !liveTuner.canSwitchFormat(channel, source)) return false
+        liveTuner.start(channel, source, choiceId = tuneId, forceExo = forceExo,
+            allowReopenCooldown = allowReopenCooldown, format = format, returnFromArchive = returnFromArchive,
+            immediateFormatSwitch = immediateFormatSwitch)
         tuneSelection.check(tuneId)
-        recordLiveHistory(channel)
+        recordLiveHistory(channel, historyOwner.takeIf { it >= 0L } ?: pid)
+        return true
     }
 
     /** Live engine routing decisions go to Logcat (unconditionally, so a release build can be diagnosed
@@ -2379,7 +2666,9 @@ class LiveViewModel(
     }
 
     fun toggleForceMpv() {
+        if (waitingForRecentChannel.value) return
         val channel = _previewChannel.value ?: return
+        if (_startupExoSelection.value != null && !liveOnExo.value) return
         if (_localTimeshift.value || _catchupActive.value || timeshift.isRewound || channel.drmConfig != null) return
         cancelChannelRecovery()
         liveTuner.toggleEngine(channel)
@@ -2431,9 +2720,6 @@ class LiveViewModel(
         return true
     }
 
-    /** One-shot: hand [channel] to mpv if ExoPlayer can't play it fully — either it **errors** opening, or it
-     *  plays but ExoPlayer can decode **none of its audio** (e.g. an AC3/E-AC3/DTS movie file added via M3U,
-     *  on a device without that decoder — it'd play silently). mpv (FFmpeg) decodes everything. */
     private var historyJob: Job? = null
 
     /**
@@ -2445,16 +2731,23 @@ class LiveViewModel(
      * Guide's "Watch channel", and handing a channel to an external player (where the user leaves the
      * app immediately and the delayed write would have nothing to protect against anyway).
      */
-    private fun recordLiveHistory(channel: ChannelEntity, immediate: Boolean = false) {
+    private fun recordLiveHistory(channel: ChannelEntity, owner: Long, immediate: Boolean = false) {
+        if (owner < 0 || ctx.value.profileId != owner) return
         historyJob?.cancel()
         historyJob = viewModelScope.launch {
-            if (!immediate) delay(HISTORY_DEBOUNCE_MS)
-            val pid = currentProfileId() ?: return@launch
+            val pid = liveHistoryOwner(owner, if (immediate) 0L else HISTORY_DEBOUNCE_MS, ::currentProfileId)
+                ?: return@launch
+            if (ctx.value.profileId != pid) return@launch
             Log.d(TAG, "ensurePlaying history profile=$pid channelId=${channel.id}")
-            runCatching {
-                historyDao.clearType(pid, MediaType.LIVE)
-                historyDao.record(WatchHistoryEntity(profileId = pid, mediaType = MediaType.LIVE, itemId = channel.id))
-            }.onFailure { t ->
+            try {
+                database.transaction {
+                    if (ctx.value.profileId != pid) return@transaction
+                    historyDao.clearType(pid, MediaType.LIVE)
+                    historyDao.record(WatchHistoryEntity(profileId = pid, mediaType = MediaType.LIVE, itemId = channel.id))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Exception) {
                 Log.w(TAG, "ensurePlaying history record failed channelId=${channel.id} profile=$pid", t)
             }
         }
@@ -2578,7 +2871,7 @@ class LiveViewModel(
                 checkCatchup(owner)
                 if (externalPlayerLauncher.launch(url, ch.name, programme.title,
                         userAgent = source?.userAgent, httpHeaders = tv.own.owntv.core.network.StreamHeaders.forSource(source, ch.httpHeaders), returnChannelId = ch.id)) {
-                    recordLiveHistory(ch, immediate = true)
+                    recordLiveHistory(ch, owner.profileId, immediate = true)
                 } else reportCatchupFailure()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -2654,7 +2947,7 @@ class LiveViewModel(
                 // Watching a programme from a channel's archive is watching that channel — the external
                 // catch-up path above has always recorded it, and this one silently did not, so the channel
                 // never reached History or Recently watched when catch-up played in-app.
-                recordLiveHistory(ch, immediate = true)
+                recordLiveHistory(ch, owner.profileId, immediate = true)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -2800,7 +3093,7 @@ class LiveViewModel(
         if (_localTimeshift.value) { previewEngine.seekToLiveEdge(); return }
         cancelChannelRecovery()
         clearTimeshift()
-        _previewChannel.value?.let { ensurePlaying(it) }
+        _previewChannel.value?.let { startSelectedChannel(it, explicitVersion = true, returnFromArchive = true) }
     }
 
     /**
@@ -2812,7 +3105,7 @@ class LiveViewModel(
      */
     private suspend fun releaseAndAwaitArchive(owner: CatchupOwner): Boolean {
         checkCatchup(owner)
-        val released = liveTuner.releaseAndAwaitForArchive()
+        val released = liveTuner.releaseAndAwaitForArchive(_playingChannel.value)
         checkCatchup(owner)
         if (!released) android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.playback_retirement_failed,
             android.widget.Toast.LENGTH_LONG).show()
@@ -2863,7 +3156,7 @@ class LiveViewModel(
             archiveAlternatives = archive.alternatives,
             archiveManifestTypes = archive.manifestTypes,
         )
-        recordLiveHistory(ch, immediate = true)
+        recordLiveHistory(ch, owner.profileId, immediate = true)
         return archive.displayStartMs ?: startMs
     }
 
@@ -2892,6 +3185,7 @@ class LiveViewModel(
         viewModelScope.launch {
             ctx.map { c -> if (c.profileId < 0) null else c.profileId to c.sourceIds.toSet() }
                 .filterNotNull().distinctUntilChanged().drop(1).collect {
+                    liveTuner.clearFormatSelection()
                     cancelChannelRecovery()
                     disposeLocalTimeshift(retain = false)
                     clearTimeshift()
@@ -2933,8 +3227,8 @@ class LiveViewModel(
      * full set. Scrolled deep into a large category that is a dozen chunked queries a minute to learn
      * almost nothing new. The phone has always done it this way; this is the television adopting it.
      */
-    fun ensureNowPlaying(loaded: List<ChannelEntity>) {
-        nowPlayingTitles.ensure(loaded)
+    fun ensureNowPlaying(loaded: List<ChannelEntity>, includeStale: Boolean = false) {
+        nowPlayingTitles.ensure(loaded, includeStale)
     }
 
     /**

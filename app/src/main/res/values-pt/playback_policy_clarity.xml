@@ -8,7 +8,7 @@
     <string name="settings_hdr_mpv_hint">Sinalização HDR — mpv</string>
     <string name="settings_hdr_mpv_hint_description">Permite ao mpv sinalizar o espaço de cor do vídeo ao ecrã. Não afeta ExoPlayer nem leitores externos. Desativar não garante conversão de HDR para SDR.</string>
     <string name="settings_live_engine_policy">Pedido: %1$s. Motor de base: %2$s. As escolhas por canal podem substituir esta definição.</string>
-    <string name="settings_live_engine_hls_policy">Pedido: %1$s. Motor de base: ExoPlayer, porque Apenas HLS está ativo. A exceção é escolher mpv explicitamente por canal; as escolhas de motor por lista ficam guardadas.</string>
-    <string name="settings_live_engine_hls_chip">ExoPlayer · Apenas HLS</string>
+    <string name="settings_live_engine_hls_policy">Pedido: %1$s. A sequência HLS/TS do leitor interno usa ExoPlayer. Nos restantes canais podem aplicar-se as escolhas de formato e de motor guardadas.</string>
+    <string name="settings_live_engine_hls_chip">ExoPlayer</string>
     <string name="playback_retirement_failed">A reprodução anterior ainda não terminou de fechar. Tenta abrir o canal novamente.</string>
 </resources>

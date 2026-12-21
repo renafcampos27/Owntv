@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package tv.own.owntv.features.search
 
@@ -6,22 +6,19 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import tv.own.owntv.core.database.dao.CategoryDao
 import tv.own.owntv.core.database.dao.FavoriteDao
@@ -41,6 +38,46 @@ import tv.own.owntv.core.repository.ActiveProfileSources
 import tv.own.owntv.core.repository.activeProfileSources
 import tv.own.owntv.core.settings.SettingsRepository
 import tv.own.owntv.player.OwnTVPlayer
+
+internal sealed interface SearchInput {
+    data class Text(val query: String) : SearchInput
+    data class Curated(val intent: SearchIntent) : SearchInput
+}
+
+internal fun searchInput(query: String, intent: SearchIntent?): SearchInput? {
+    val text = query.trim()
+    return when {
+        text.length >= 2 -> SearchInput.Text(text)
+        text.isEmpty() && intent != null -> SearchInput.Curated(intent)
+        else -> null
+    }
+}
+
+internal data class SearchResultBatch(
+    val input: SearchInput,
+    val context: ActiveProfileSources,
+    val results: SearchResults,
+) {
+    fun matches(input: SearchInput?, context: ActiveProfileSources): Boolean =
+        this.input == input && this.context == context
+}
+
+internal fun searchResultBatches(
+    query: StateFlow<String>,
+    intent: StateFlow<SearchIntent?>,
+    context: StateFlow<ActiveProfileSources>,
+    load: suspend (SearchInput, ActiveProfileSources) -> SearchResults,
+): Flow<SearchResultBatch?> =
+    combine(query, intent, context) { text, selected, active -> searchInput(text, selected) to active }
+        .distinctUntilChanged()
+        .transformLatest { (input, owner) ->
+            emit(null)
+            if (input == null || owner.profileId < 0L) return@transformLatest
+            // Cancel the previous lookup immediately, but wait for typing to settle before the next read.
+            if (input is SearchInput.Text) delay(300L)
+            val batch = SearchResultBatch(input, owner, load(input, owner))
+            if (batch.matches(searchInput(query.value, intent.value), context.value)) emit(batch)
+        }
 
 /**
  * Phase 11 — cross-section search over a profile's channels, movies and series.
@@ -78,35 +115,19 @@ class SearchViewModel(
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
-    private val debouncedQuery = _query
-        .map { it.trim() }
-        .distinctUntilChanged()
-        .debounce { q -> if (q.length < 2) 0L else 300L }
-        .distinctUntilChanged()
+    private val _intent = MutableStateFlow<SearchIntent?>(null)
+    val intent: StateFlow<SearchIntent?> = _intent.asStateFlow()
+    internal val searchContext: StateFlow<ActiveProfileSources> get() = ctx
 
-    private var lastSearchedContext: ActiveProfileSources? = null
-
-    val results: StateFlow<SearchResults> = combine(debouncedQuery, ctx) { q, context ->
-        q to context
-    }
-        .distinctUntilChanged()
-        .flatMapLatest { (q, context) ->
-            if (q.length < 2 || context.profileId < 0L) {
-                flowOf(SearchResults())
-            } else {
-                flow {
-                    if (lastSearchedContext != null && lastSearchedContext != context) {
-                        emit(SearchResults())
-                    }
-                    val searchResults = searchReader.search(context.profileId, context, q)
-                    if (currentCoroutineContext().isActive && ctx.value == context) {
-                        lastSearchedContext = context
-                        emit(searchResults)
-                    }
-                }
-            }
+    internal val results = searchResultBatches(_query, _intent, ctx) { input, context ->
+        when (input) {
+            is SearchInput.Text -> searchReader.search(context.profileId, context, input.query)
+            is SearchInput.Curated -> searchReader.curated(context.profileId, context, input.intent)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
+
+    internal fun isCurrent(batch: SearchResultBatch): Boolean =
+        batch.matches(searchInput(_query.value, _intent.value), ctx.value)
 
     fun setQuery(q: String) {
         _query.value = q
@@ -124,37 +145,11 @@ class SearchViewModel(
     /** Save the current query into recents — called when the user actually opens a result. */
     fun rememberCurrentQuery() { viewModelScope.launch { settings.addRecentSearch(_query.value) } }
 
-    private val _intent = MutableStateFlow<SearchIntent?>(null)
-    val intent: StateFlow<SearchIntent?> = _intent.asStateFlow()
-
     /** Selecting an intent clears any typed query so the curated list shows; null returns to the launcher. */
     fun setIntent(i: SearchIntent?) {
         _intent.value = i
         if (i != null) _query.value = ""
     }
-
-    private var lastCuratedContext: ActiveProfileSources? = null
-
-    /** Curated results for the active empty-state intent (bounded; reuses favourites/history queries). */
-    val curatedResults: StateFlow<SearchResults> = combine(_intent, ctx) { i, c -> i to c }
-        .distinctUntilChanged()
-        .flatMapLatest { (i, c) ->
-            if (i == null || c.profileId < 0L) {
-                flowOf(SearchResults())
-            } else {
-                flow {
-                    if (lastCuratedContext != null && lastCuratedContext != c) {
-                        emit(SearchResults())
-                    }
-                    val res = searchReader.curated(c.profileId, c, i)
-                    if (currentCoroutineContext().isActive && ctx.value == c && _intent.value == i) {
-                        lastCuratedContext = c
-                        emit(res)
-                    }
-                }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchResults())
 
     internal suspend fun search(q: String): SearchResults {
         val context = ctx.value

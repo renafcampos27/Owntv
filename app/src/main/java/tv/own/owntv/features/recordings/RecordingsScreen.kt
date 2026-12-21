@@ -91,6 +91,7 @@ fun RecordingsScreen(
 ) {
 
     val rows by vm.rows.collectAsStateWithLifecycle()
+    val timersAreExact by vm.timersAreExact.collectAsStateWithLifecycle()
     val unarmedIds by vm.unarmedRecordingIds.collectAsStateWithLifecycle()
     val rearmingIds by vm.rearmingIds.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingIds.collectAsStateWithLifecycle()
@@ -109,9 +110,11 @@ fun RecordingsScreen(
     val playbackLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(vm, playbackLifecycle) {
         vm.onPlaybackForegroundChanged(playbackLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+        vm.refreshAlarmPermission()
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_START -> vm.onPlaybackForegroundChanged(true)
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> vm.refreshAlarmPermission()
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> vm.onPlaybackForegroundChanged(false)
                 else -> Unit
             }
@@ -283,6 +286,15 @@ fun RecordingsScreen(
                 StorageBar(it)
                 Spacer(Modifier.height(16.dp))
             }
+        }
+
+        if (!timersAreExact && rows.any { it.status == RecordingStatus.SCHEDULED }) {
+            Text(
+                stringResource(CoreR.string.settings_recording_timers_inexact),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
         }
 
         if (listRows.isEmpty()) {

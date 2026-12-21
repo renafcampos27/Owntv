@@ -1309,6 +1309,8 @@ private fun HeroRowSection(
                                             if (item is HeroItem.LiveHero) {
                                                 ChannelLogoImage(
                                                     model = cardImageUrl,
+                                                    playlistLogoUrl = item.channel.logoUrl,
+                                                    sourceId = item.channel.sourceId,
                                                     contentDescription = null,
                                                     contentScale = ContentScale.Fit,
                                                     modifier = Modifier
@@ -1352,6 +1354,8 @@ private fun HeroRowSection(
                                             if (item is HeroItem.LiveHero) {
                                                 ChannelLogoImage(
                                                     model = imageUrl,
+                                                    playlistLogoUrl = item.channel.logoUrl,
+                                                    sourceId = item.channel.sourceId,
                                                     contentDescription = null,
                                                     modifier = Modifier.fillMaxSize().blur(20.dp),
                                                     contentScale = ContentScale.Crop,
@@ -1359,6 +1363,8 @@ private fun HeroRowSection(
                                                 )
                                                 ChannelLogoImage(
                                                     model = imageUrl,
+                                                    playlistLogoUrl = item.channel.logoUrl,
+                                                    sourceId = item.channel.sourceId,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(80.dp),
                                                     contentScale = ContentScale.Fit,
@@ -1457,6 +1463,8 @@ private fun HeroRowSection(
                                     if (expandedItem is HeroItem.LiveHero) {
                                         ChannelLogoImage(
                                             model = artUrl,
+                                            playlistLogoUrl = expandedItem.channel.logoUrl,
+                                            sourceId = expandedItem.channel.sourceId,
                                             contentDescription = null,
                                             modifier = Modifier.fillMaxSize().blur(20.dp),
                                             contentScale = ContentScale.Crop,
@@ -1464,6 +1472,8 @@ private fun HeroRowSection(
                                         )
                                         ChannelLogoImage(
                                             model = artUrl,
+                                            playlistLogoUrl = expandedItem.channel.logoUrl,
+                                            sourceId = expandedItem.channel.sourceId,
                                             contentDescription = null,
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.size(80.dp),

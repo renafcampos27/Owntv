@@ -87,4 +87,22 @@ class FrameRateChooseModeTest {
         val constrained = choose(59.94f, modes = listOf(uhd60, fractional), seamlessOnly = true)
         assertEquals(uhd60.id, constrained?.mode?.id)
     }
+
+    @Test fun doubledTvRatesWinWhenSwitchingBetweenEquallyAccurateModes() {
+        for (fps in listOf(25f, 29.97f, 30f)) {
+            val single = uhd24.copy(id = 7, hz = fps)
+            val doubled = uhd24.copy(id = 8, hz = fps * 2)
+            val modes = listOf(single, doubled)
+            assertEquals(doubled, choose(fps, modes = modes, current = uhd24)?.mode)
+            assertEquals(single, choose(fps, modes = modes, current = single)?.mode)
+        }
+    }
+
+    @Test fun exactFilmRateWinsRegardlessOfModeOrder() {
+        val fractional = uhd24.copy(id = 7, hz = 23.976f)
+        val modes = listOf(uhd24, fractional)
+        for (order in listOf(modes, modes.reversed())) {
+            assertEquals(fractional, choose(23.976f, modes = order)?.mode)
+        }
+    }
 }

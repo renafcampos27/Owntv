@@ -217,7 +217,7 @@ fun Sidebar(
  * What the rail's "Now Playing" item shows: the docked channel's logo, or the equalizer while Audio
  * Mode is running (there is no picture to stand for then).
  */
-data class NowPlayingRail(val logoUrl: String?, val audioMode: Boolean, val playing: Boolean)
+data class NowPlayingRail(val logoUrl: String?, val audioMode: Boolean, val playing: Boolean, val playlistLogoUrl: String? = null, val sourceId: Long? = null)
 
 /**
  * The Now Playing rail item — a logo tile inside a pulsing accent ring, with the label below it.
@@ -272,6 +272,8 @@ private fun NowPlayingItem(
                     )
                     !state.logoUrl.isNullOrBlank() -> ChannelLogoImage(
                         model = state.logoUrl,
+                        playlistLogoUrl = state.playlistLogoUrl,
+                        sourceId = state.sourceId,
                         contentDescription = null,
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         modifier = Modifier.size(26.dp),

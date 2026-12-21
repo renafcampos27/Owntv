@@ -473,6 +473,7 @@ class EpgViewModel(
     /** Indexed, windowed row read shared with the information strip and sequential prefetch. */
     suspend fun programmesFor(
         channel: ChannelEntity,
+        onStored: ((List<EpgProgrammeEntity>) -> Unit)? = null,
         onUnavailable: () -> Unit = {},
     ): List<EpgProgrammeEntity> {
         if (!guideActive) throw kotlinx.coroutines.CancellationException("Guide is inactive")
@@ -483,9 +484,14 @@ class EpgViewModel(
         val revision = _cacheRevision.value
         val list = rowCache.getOrFallback(
             key,
-            { tv.own.owntv.diagnostics.UiWorkDiagnostics.measure(tv.own.owntv.diagnostics.UiWorkWindow.Operation.EPG_ROW_READ) {
-                guideReader.row(channel, customization, offset, key.from, key.to)
-            } },
+            loader = { publish ->
+                tv.own.owntv.diagnostics.UiWorkDiagnostics.measure(tv.own.owntv.diagnostics.UiWorkWindow.Operation.EPG_ROW_READ) {
+                    guideReader.row(channel, customization, offset, key.from, key.to, recoverArchiveGaps = true, onStored = publish)
+                }
+            },
+            onPreview = onStored?.let { show ->
+                { rows -> if (guideActive && revision == _cacheRevision.value && key == cacheKey(channel)) show(rows) }
+            },
         ) { failed ->
             if (failed !is tv.own.owntv.core.live.ProviderGuideUnavailableException) throw failed
             onUnavailable()
@@ -515,9 +521,9 @@ class EpgViewModel(
                 if (revision != _cacheRevision.value) return@launch
                 val key = cacheKey(ahead)
                 try {
-                    rowCache.get(key) {
+                    rowCache.get(key) { publish ->
                         tv.own.owntv.diagnostics.UiWorkDiagnostics.measure(tv.own.owntv.diagnostics.UiWorkWindow.Operation.EPG_PREFETCH_READ) {
-                            guideReader.row(ahead, customization, offset, key.from, key.to)
+                            guideReader.row(ahead, customization, offset, key.from, key.to, recoverArchiveGaps = true, onStored = publish)
                         }
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

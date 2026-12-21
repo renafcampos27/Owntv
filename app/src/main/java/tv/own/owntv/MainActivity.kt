@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -192,6 +194,13 @@ class MainActivity : ComponentActivity() {
         // postSplashScreenTheme (Theme.OwnTV), so the activity ends up in the same theme as before.
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            lifecycleScope.launch {
+                tv.own.owntv.features.update.checkForUpdateAtStartup(
+                    applicationContext, lifecycle, get(), get(),
+                )
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 val diagnosticsSettings = get<tv.own.owntv.core.settings.SettingsRepository>()
@@ -229,10 +238,11 @@ class MainActivity : ComponentActivity() {
                         }.start()
                         Perf.stamp("db-probed")
                         val fixedStartup = liveViewModel.hasFixedStartupChannel()
-                        liveViewModel.onForeground(fixedStartup || pendingDeepLink != null)
+                        val restoringMpv = liveViewModel.onForeground(fixedStartup || pendingDeepLink != null)
                         if (!fixedStartup && pendingDeepLink == null) {
                             player.onAppForegrounded()
-                            previewEngine.onAppForegrounded()
+                            if (restoringMpv) previewEngine.discardBackgroundRestore()
+                            else previewEngine.onAppForegrounded()
                         }
                         shellViewModel.checkAutoRefresh(includeStartup = false)
                     }
@@ -503,9 +513,13 @@ class MainActivity : ComponentActivity() {
                                 isOffline = !isOnline,
                                 onExitApp = { finish() },
                                 onSwitchProfile = {
-                                    liveViewModel.onBackground()
-                                    // Stop playback and return to the "Who's watching?" gate — no app restart.
-                                    player.onAppBackgrounded(); player.discardBackgroundRestore(); previewEngine.stop(); previewEngine.discardBackgroundRestore(); heroPreviewEngine.stop()
+                                    // The chooser stays in this Activity. Release the old profile's playback.
+                                    liveViewModel.onProfilePickerOpened()
+                                    player.stop()
+                                    player.discardBackgroundRestore()
+                                    previewEngine.stop()
+                                    previewEngine.discardBackgroundRestore()
+                                    heroPreviewEngine.stop()
                                     // Force the gate open even with a single unpinned profile (cold-start gate would
                                     // skip it). requestSwitchProfile() clears the active profile
                                     // authentication and raises the request.
@@ -517,6 +531,14 @@ class MainActivity : ComponentActivity() {
                             // the shell. The known loading/onboarding/gate cases are above; a blank
                             // frame is safer than rendering protected content if a new state is added.
                             else -> Unit
+                        }
+                        tv.own.owntv.features.update.AutomaticUpdateHost(
+                            modifier = Modifier.align(Alignment.TopEnd),
+                        )
+                        if (destinationReady) {
+                            tv.own.owntv.features.update.InstalledUpdateNotice(
+                                Modifier.align(Alignment.Center).padding(horizontal = 20.dp),
+                            )
                         }
                         } // end foreground Box (above the background layer)
                     }
