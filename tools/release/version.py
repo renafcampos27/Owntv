@@ -52,7 +52,9 @@ def previous_published_code():
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?', tag):
         raise ValueError('Previous release requires an explicit version-code migration')
     names = [asset['name'] for asset in release.get('assets', [])]
-    chosen = next((n for n in ('OwnTV.apk', 'OwnTV-' + tag + '.apk') if n in names), None)
+    # The last name is what Gradle writes, and what releases published by hand carry.
+    chosen = next((n for n in ('OwnTV.apk', 'OwnTV-' + tag + '.apk', 'app-standard-armeabi-v7a-release.apk')
+                   if n in names), None)
     if chosen is None: raise ValueError('Cannot identify the previous distributed ARM APK for verification')
     size = next(a.get('size', 0) for a in release['assets'] if a['name'] == chosen)
     if not isinstance(size, int) or not 0 < size <= 512 * 1024 * 1024:

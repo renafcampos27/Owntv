@@ -17,6 +17,18 @@ class VersionTest(unittest.TestCase):
             self.assertEqual(10510005, module.previous_published_code())
             inspect.assert_called_once_with('owner/repository', 'v105.1.0.5', 'OwnTV.apk')
 
+    @patch.dict('os.environ', {'GITHUB_REPOSITORY': 'owner/repository', 'GH_TOKEN': 'test'})
+    def test_a_release_published_by_hand_is_recognized_and_an_unknown_file_is_not(self):
+        for name, known in [('app-standard-armeabi-v7a-release.apk', True), ('app-x86_64-release.apk', False)]:
+            body = ('{"tag_name":"v105.5.0","assets":[{"name":"%s","size":100}]}' % name).encode()
+            with patch.object(module.urllib.request, 'urlopen', return_value=io.BytesIO(body)), \
+                 patch.object(module, 'published_apk_code', return_value=10550000) as inspect:
+                if known:
+                    self.assertEqual(10550000, module.previous_published_code())
+                    inspect.assert_called_once_with('owner/repository', 'v105.5.0', name)
+                else:
+                    with self.assertRaises(ValueError): module.previous_published_code()
+
     def test_previous_code_comes_from_signed_apk_badging_and_not_the_source_default(self):
         import os
         with tempfile.TemporaryDirectory() as folder:

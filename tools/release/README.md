@@ -9,7 +9,9 @@ generate a key, or publish anything.
 - Before tag publication, configure the existing keystore secrets and repository variable
   `RELEASE_CERT_SHA256` with its authorized certificate fingerprint. The value must be
   established from the actual authorized signing identity, not invented from a filename.
-- Tag names must equal `v<versionName>`. CI inspects the preceding GitHub release's actual
+- Without `RELEASE_CERT_SHA256`, releases are signed and published by hand: a tag then runs the
+  same checks and development build as `main`, and CI never adds files to the release.
+- With it, tag names must equal `v<versionName>`. CI inspects the preceding GitHub release's actual
   signed APK (package/version/certificate); historical source defaults are insufficient
   because older workflows allowed environment overrides. Unavailable evidence fails the
   release gate. Only a missing first release
