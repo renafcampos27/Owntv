@@ -6,6 +6,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Typography
 
+/** The heading of a whole screen. One style, so moving between sections never changes the look of the title. */
+val Typography.screenTitle: TextStyle
+    get() = headlineLarge.copy(fontSize = 24.sp, lineHeight = 30.sp)
+
+/** Digits of equal width, so values and clocks line up without switching to another typeface. */
+const val TabularDigits = "tnum"
+
 /**
  * Typography tuned for the 10-foot TV experience: larger sizes and generous weights so text
  * stays legible from across the room. The selected family is supplied by [OwnTVTheme].

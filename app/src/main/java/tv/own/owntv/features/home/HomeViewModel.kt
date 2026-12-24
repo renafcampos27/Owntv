@@ -152,38 +152,6 @@ class HomeViewModel(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
-    init {
-        viewModelScope.launch {
-            reloadRequests.collectLatest { known ->
-                (known ?: currentProfileId())?.let { profileId ->
-                    loadHomeData(profileId)
-                }
-            }
-        }
-        // Room invalidates this after the worker atomically replaces a snapshot, so Home updates even
-        // when the user stays on the screen throughout a background post-sync refresh.
-        //
-        // drop(1) discards Room's *initial* emission, which carries no news: it fires the moment this
-        // flow is collected, and loadHomeData reads the trending table itself anyway, so acting on it
-        // only duplicated the load the shell already asks for when Home becomes the selected section.
-        // On a cold start that duplicate was the single largest delay on the screen — the two triggers
-        // arrived hundreds of milliseconds apart, so no amount of coalescing could merge them without
-        // holding the first one back. Only genuine post-first invalidations reach here now.
-        viewModelScope.launch {
-            trendingDao.observeAllItems().drop(1).collect {
-                reloadRequests.emit(null)
-            }
-        }
-        viewModelScope.launch {
-            settings.heroPreviewEnabled.collect { enabled ->
-                heroPreviewSettingEnabled = enabled
-                if (!enabled) {
-                    stopPreview()
-                }
-            }
-        }
-    }
-
     // --- Batch 7: the single most-recent resumable item, for the shared top-bar Continue chip. ---
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val continueTarget: StateFlow<ContinueTarget?> = settings.activeProfileId
@@ -234,6 +202,40 @@ class HomeViewModel(
     private val _lastHeroInteractionMs = MutableStateFlow(0L)
     private val resolvingHeroKeys = mutableSetOf<String>()
     private val resolvingContinuationArtworkKeys = mutableSetOf<String>()
+
+    // Declared HERE, below every property it touches: viewModelScope is Main.immediate, so with the
+    // settings already in memory these collectors run while this object is still being built.
+    init {
+        viewModelScope.launch {
+            reloadRequests.collectLatest { known ->
+                (known ?: currentProfileId())?.let { profileId ->
+                    loadHomeData(profileId)
+                }
+            }
+        }
+        // Room invalidates this after the worker atomically replaces a snapshot, so Home updates even
+        // when the user stays on the screen throughout a background post-sync refresh.
+        //
+        // drop(1) discards Room's *initial* emission, which carries no news: it fires the moment this
+        // flow is collected, and loadHomeData reads the trending table itself anyway, so acting on it
+        // only duplicated the load the shell already asks for when Home becomes the selected section.
+        // On a cold start that duplicate was the single largest delay on the screen — the two triggers
+        // arrived hundreds of milliseconds apart, so no amount of coalescing could merge them without
+        // holding the first one back. Only genuine post-first invalidations reach here now.
+        viewModelScope.launch {
+            trendingDao.observeAllItems().drop(1).collect {
+                reloadRequests.emit(null)
+            }
+        }
+        viewModelScope.launch {
+            settings.heroPreviewEnabled.collect { enabled ->
+                heroPreviewSettingEnabled = enabled
+                if (!enabled) {
+                    stopPreview()
+                }
+            }
+        }
+    }
 
     val lastHeroInteractionMs: StateFlow<Long> = _lastHeroInteractionMs.asStateFlow()
 

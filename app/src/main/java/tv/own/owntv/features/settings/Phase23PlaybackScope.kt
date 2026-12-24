@@ -1,5 +1,6 @@
 package tv.own.owntv.features.settings
 
+import tv.own.owntv.core.content.SearchText
 import tv.own.owntv.core.database.dao.Phase23PlaybackChannel
 import tv.own.owntv.core.settings.ChannelPlaybackConfig
 
@@ -17,5 +18,5 @@ internal fun phase23FilterScope(
     query: String,
 ): List<Phase23PlaybackChannel> = channels.filter {
     (categoryId == null || it.categoryId == categoryId) &&
-        (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
+        (query.isBlank() || SearchText.contains(it.name, query))
 }

@@ -30,8 +30,6 @@ import tv.own.owntv.core.sync.ImportFinalizer
 import tv.own.owntv.core.sync.work.CatalogSyncScheduler
 import tv.own.owntv.core.sync.work.EpgSyncScheduler
 import tv.own.owntv.core.database.dao.EpgDao
-import tv.own.owntv.core.settings.EpgAutoRefresh
-import tv.own.owntv.core.settings.EpgRefresh
 import tv.own.owntv.core.settings.PlaylistAutoRefresh
 import tv.own.owntv.core.settings.PlaylistRefresh
 import tv.own.owntv.core.settings.SettingsRepository
@@ -145,20 +143,17 @@ class ShellViewModel(
             }
             // --- EPG sources ---
             val epgModes = settings.epgAutoRefresh.first()
-            if (epgModes.isNotEmpty()) {
-                val epgSources = epgSourceStore.getAll()
-                epgSources.forEach { src ->
-                    val mode = epgModes[src.id] ?: EpgRefresh.DEFAULT
-                    if (shouldRefreshEpg(mode, src.lastSyncAt, nowMs, includeStartup)) {
-                        val base = epgDao.countForSources(listOf(src.id))
-                        Log.d(TAG, "checkAutoRefresh epg sourceId=${src.id} mode=$mode — enqueuing")
-                        epgSyncScheduler.enqueueSync(
-                            src.id,
-                            reason = "auto_refresh",
-                            baseProgrammes = base,
-                            policy = ExistingWorkPolicy.KEEP,
-                        )
-                    }
+            epgSourceStore.getAll().forEach { src ->
+                val mode = epgRefreshFor(epgModes, src.id)
+                if (shouldRefreshEpg(mode, src.lastSyncAt, nowMs, includeStartup)) {
+                    val base = epgDao.countForSources(listOf(src.id))
+                    Log.d(TAG, "checkAutoRefresh epg sourceId=${src.id} mode=$mode — enqueuing")
+                    epgSyncScheduler.enqueueSync(
+                        src.id,
+                        reason = "auto_refresh",
+                        baseProgrammes = base,
+                        policy = ExistingWorkPolicy.KEEP,
+                    )
                 }
             }
             if (includeStartup) refillGuideEmptiedByMigration()
@@ -214,20 +209,6 @@ class ShellViewModel(
     ): Boolean = when (refresh.mode) {
         PlaylistAutoRefresh.OFF -> false
         PlaylistAutoRefresh.STARTUP -> includeStartup
-        else -> (now - (lastSyncAt ?: 0L)) >= (refresh.thresholdMs ?: Long.MAX_VALUE)
-    }
-
-    /** EPG equivalent of [shouldRefresh]. */
-    private fun shouldRefreshEpg(
-        refresh: EpgRefresh,
-        lastSyncAt: Long?,
-        now: Long,
-        includeStartup: Boolean,
-    ): Boolean = when (refresh.mode) {
-        EpgAutoRefresh.OFF -> false
-        EpgAutoRefresh.STARTUP -> includeStartup
-        // MANUAL's threshold is its day count; every other mode carries its own. Identical shape to
-        // [shouldRefresh], which is the point of the parity.
         else -> (now - (lastSyncAt ?: 0L)) >= (refresh.thresholdMs ?: Long.MAX_VALUE)
     }
 

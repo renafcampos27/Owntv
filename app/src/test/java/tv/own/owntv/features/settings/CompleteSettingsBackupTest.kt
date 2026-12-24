@@ -121,6 +121,19 @@ class CompleteSettingsBackupTest {
         assertFalse(SimpleModeOptions().hideSidebar)
     }
 
+    @Test fun singleTypefaceIsAppliedOnceSoALaterChoiceStays() = runBlocking {
+        var calls = 0
+        withStore("single-typeface") { store ->
+            try {
+                SimpleModePreferences.applySingleTypefaceOnce(store) { throw java.io.IOException("storage unavailable") }
+                fail("Expected storage failure")
+            } catch (_: java.io.IOException) { }
+            repeat(2) { SimpleModePreferences.applySingleTypefaceOnce(store) { calls++ } }
+        }
+        withStore("single-typeface") { store -> SimpleModePreferences.applySingleTypefaceOnce(store) { calls++ } }
+        assertEquals(1, calls)
+    }
+
     @Test fun failedPriorityUpdateDoesNotCommitSidebarOrMigrationMarker() = runBlocking {
         withStore("tv-defaults-failure") { store ->
             SimpleModePreferences.restoreBackup(store, SimpleModeBackupCodec.encode(configured))

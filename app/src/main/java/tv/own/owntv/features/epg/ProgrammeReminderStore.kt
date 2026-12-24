@@ -45,6 +45,17 @@ class ProgrammeReminderStore {
     val reminders: StateFlow<List<ProgrammeReminder>> = _reminders.asStateFlow()
 
 
+    /** Adds reminders saved by an earlier run; anything chosen since the app opened wins. */
+    fun restore(saved: List<ProgrammeReminder>, nowMs: Long) {
+        synchronized(lock) {
+            val current = _reminders.value
+            val known = current.mapTo(HashSet()) { it.key }
+            _reminders.value = (current + saved.filter { it.stopMs > nowMs && known.add(it.key) }).sortedWith(
+                compareBy<ProgrammeReminder> { it.startMs }.thenBy { it.channelId },
+            )
+        }
+    }
+
     fun canSchedule(programme: EpgProgrammeEntity, nowMs: Long): Boolean =
         programme.startMs > nowMs && programme.stopMs > programme.startMs
 

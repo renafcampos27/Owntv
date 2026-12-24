@@ -60,6 +60,7 @@ import tv.own.owntv.ui.components.roundedPanel
 import tv.own.owntv.ui.components.trapVerticalFocusExit
 import tv.own.owntv.ui.theme.Dimens
 import tv.own.owntv.ui.theme.OwnTVTheme
+import tv.own.owntv.ui.theme.screenTitle
 import tv.own.owntv.features.recordings.RecordingsScreen
 
 /**
@@ -214,7 +215,7 @@ fun DownloadsScreen(
         ) {
             Text(
                 stringResource(R.string.content_downloads_title),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.screenTitle,
                 color = colors.onSurface,
             )
             downloadRoot.takeIf { it.isNotBlank() }?.let {

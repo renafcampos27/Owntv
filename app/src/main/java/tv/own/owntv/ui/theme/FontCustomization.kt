@@ -81,7 +81,7 @@ val AppFontFamily.subtitleFontResource: Int
     }
 
 val LocalMainFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.SansSerif }
-val LocalPopupFontFamily = staticCompositionLocalOf<FontFamily> { LoraFamily }
+val LocalPopupFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.SansSerif }
 val LocalUiFontScaleFactor = staticCompositionLocalOf { 1f }
 val LocalPopupFontScaleFactor = staticCompositionLocalOf { 1f }
 val LocalPopupSizeScaleFactor = staticCompositionLocalOf { 1f }

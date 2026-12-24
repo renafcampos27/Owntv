@@ -92,7 +92,7 @@ fun OwnTVTheme(
     focusHighlight: String = "",
     focusBorderWidthDp: Int = 2,
     mainFontFamily: AppFontFamily = AppFontFamily.SYSTEM_SANS,
-    popupFontFamily: AppFontFamily = AppFontFamily.LORA,
+    popupFontFamily: AppFontFamily = AppFontFamily.SYSTEM_SANS,
     popupFontSizePercent: Int = PopupFontScale.DEFAULT,
     popupSizePercent: Int = PopupSizeScale.DEFAULT,
     content: @Composable () -> Unit,

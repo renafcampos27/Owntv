@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.own.owntv.BuildConfig
 import tv.own.owntv.core.backup.BackupManager
@@ -69,12 +70,14 @@ import tv.own.owntv.features.shell.components.SpineItem
 import tv.own.owntv.features.shell.components.TileTone
 import tv.own.owntv.player.PlaybackErrorLog
 import tv.own.owntv.ui.components.ContentPanelFill
+import tv.own.owntv.features.settings.SettingsGroup
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.OwnTVPopup
 import tv.own.owntv.ui.components.displayText
 import tv.own.owntv.ui.components.roundedPanel
 import tv.own.owntv.ui.format.formatBestDateTime
 import tv.own.owntv.ui.theme.OwnTVTheme
+import tv.own.owntv.ui.theme.screenTitle
 import tv.own.owntv.ui.theme.glass
 
 /** Which of More's own pages is on screen. [ROOT] is the hub itself. */
@@ -207,8 +210,7 @@ fun MoreScreen(
         ) {
             Text(
                 text = stringResource(CoreR.string.common_nav_more),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.screenTitle,
                 color = colors.onSurface,
             )
             Text(
@@ -432,24 +434,13 @@ private fun SpineRow(
 
 /**
  * **Settings** — the row the hub opens on, so its pane is what makes More → Settings continuous
- * rather than a jump cut: the toggles the user pinned to Quick, and the groups behind the door.
+ * rather than a jump cut: it lists the groups behind the door.
  */
 @Composable
 private fun ColumnScope.SettingsPane() {
     PaneLabel(stringResource(CoreR.string.more_pane_groups))
-    // Settings' nine groups, by their own labels. Quick is group zero and is listed above instead.
-    PaneChips(
-        listOf(
-            stringResource(CoreR.string.settings_group_profile),
-            stringResource(CoreR.string.settings_group_sources),
-            stringResource(CoreR.string.settings_group_appearance),
-            stringResource(CoreR.string.settings_group_layout),
-            stringResource(CoreR.string.settings_group_content_metadata),
-            stringResource(CoreR.string.settings_group_playback),
-            stringResource(CoreR.string.settings_group_network),
-            stringResource(CoreR.string.settings_group_app),
-        ),
-    )
+    // The same list the Settings screen is built from, so this pane always names its real groups.
+    PaneChips(SettingsGroup.entries.map { stringResource(it.label) })
 }
 
 /** Read-only snapshot of favourites by content type. */

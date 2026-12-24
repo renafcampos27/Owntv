@@ -61,7 +61,6 @@ import tv.own.owntv.core.i18n.horizontalDirection
 import tv.own.owntv.ui.components.FocusableSurface
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.theme.OwnTVTheme
-import tv.own.owntv.ui.theme.LocalPopupFontFamily
 
 /**
  * The wide "now-playing" bar shown in the top bar while [PlayerMode.AUDIO]
@@ -258,7 +257,7 @@ fun AudioNowPlayingBar(
                             } else if (hasTime) {
                                 Text(
                                     stringResource(CoreR.string.player_time_progress, fmtTime(position), fmtTime(duration)),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalPopupFontFamily.current),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

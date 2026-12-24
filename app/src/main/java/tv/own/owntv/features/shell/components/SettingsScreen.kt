@@ -66,8 +66,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +101,7 @@ import tv.own.owntv.ui.components.OwnTVButton
 import tv.own.owntv.ui.components.dialogPanel
 import tv.own.owntv.ui.components.modalScrim
 import tv.own.owntv.ui.components.OwnTVButtonStyle
+import tv.own.owntv.features.settings.SettingsGroup
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.displayText
 import tv.own.owntv.ui.components.ContentPanelFill
@@ -125,6 +124,8 @@ import tv.own.owntv.core.theme.FontCustomization
 import tv.own.owntv.core.theme.PopupFontScale
 import tv.own.owntv.core.theme.PopupSizeScale
 import tv.own.owntv.ui.theme.OwnTVTheme
+import tv.own.owntv.ui.theme.screenTitle
+import tv.own.owntv.ui.theme.TabularDigits
 import tv.own.owntv.player.displayText
 import tv.own.owntv.core.theme.ThemeMode
 import tv.own.owntv.core.theme.UiFontScale
@@ -746,30 +747,12 @@ fun SettingsScreen(
     )
 
     // Keep one row catalogue for search and navigation; present five task-oriented groups.
-    val groupDefinitions: List<RootGroup> = listOf(
-        RootGroup("group_channels", stringResource(R.string.settings_group_channels_new), OwnTVIcon.PLAYLIST, stringResource(R.string.settings_group_channels_hint)),
-        RootGroup("group_playback", stringResource(R.string.settings_group_playback_new), OwnTVIcon.VIDEO, stringResource(R.string.settings_group_playback_hint)),
-        RootGroup("group_guide", stringResource(R.string.settings_group_guide_new), OwnTVIcon.EPG, stringResource(R.string.settings_group_guide_hint)),
-        RootGroup("group_recordings", stringResource(R.string.settings_group_recordings_new), OwnTVIcon.LIVE_TV, stringResource(R.string.settings_group_recordings_hint)),
-        RootGroup("group_app", stringResource(R.string.settings_group_app_new), OwnTVIcon.INFO, stringResource(R.string.settings_group_app_hint)),
-    )
+    val groupDefinitions: List<RootGroup> = SettingsGroup.entries.map {
+        RootGroup(it.key, stringResource(it.label), it.icon, stringResource(it.hint))
+    }
     val categories: List<Pair<RootGroup, List<RootRow>>> = remember(rootItems, groupDefinitions) {
-        val rows = rootItems.filterIsInstance<RootRow>()
-        val channelKeys = setOf("tab_SOURCES", "tab_CUSTOMIZE", "tab_CH_NAV", "app_startup", "browsing_lists", "tab_CONTENT_MENUS")
-        val playbackKeys = setOf("tab_VIDEO")
-        val guideKeys = setOf("tab_EPG", "epg_offset", "live_guide_delay", "catchup", "tab_GUIDE_WIDTH")
-        groupDefinitions.mapIndexed { index, group ->
-            group to rows.filter { row ->
-                val destination = when (row.key) {
-                    in channelKeys -> 0
-                    in playbackKeys -> 1
-                    in guideKeys -> 2
-                    "tab_RECORDING" -> 3
-                    else -> 4
-                }
-                destination == index
-            }
-        }
+        val rows = rootItems.filterIsInstance<RootRow>().groupBy { SettingsGroup.of(it.key) }
+        groupDefinitions.mapIndexed { index, group -> group to rows[SettingsGroup.entries[index]].orEmpty() }
     }
     LaunchedEffect(categories.size) { selectedGroup = selectedGroup.coerceIn(0, categories.lastIndex) }
     var expandedAdvanced by remember { mutableStateOf(setOf<String>()) }
@@ -919,45 +902,47 @@ fun SettingsScreen(
     }
 
     val searchResults: List<SettingsSearchRow> = if (searchQuery.isBlank()) emptyList() else {
+        val groupLabels = SettingsGroup.entries.associateWith { stringResource(it.label) }
+        val groupLabel: (SettingsGroup) -> String = { groupLabels.getValue(it) }
         val videoPlayerGroup = stringResource(
             CoreR.string.settings_breadcrumb,
-            stringResource(CoreR.string.settings_group_playback),
+            groupLabel(SettingsGroup.PLAYBACK),
             stringResource(CoreR.string.settings_video_player),
         )
         val entries = listOfNotNull(
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.visual_profile_title), stringResource(CoreR.string.visual_profile_description), OwnTVIcon.MOTION, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.visual_profile_title), stringResource(CoreR.string.visual_profile_description), OwnTVIcon.MOTION, TileTone.SECONDARY,
                 chip = visualLabels.getValue(visualProfile), chipTone = TileTone.SECONDARY) { saveScroll(); dialogReturn = searchFieldFocus; showVisualProfile = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.ui_measurement_title), stringResource(CoreR.string.ui_measurement_description), OwnTVIcon.MOTION, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.ui_measurement_title), stringResource(CoreR.string.ui_measurement_description), OwnTVIcon.MOTION, TileTone.SECONDARY,
                 chip = if (uiDiagnostics) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = TileTone.SECONDARY, showChevron = false) { settingsVm.setUiDiagnostics(!uiDiagnostics) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_home_root), stringResource(CoreR.string.settings_search_keywords_home), OwnTVIcon.HOME, TileTone.SECONDARY) { open(SettingsTab.HOME) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_app_group), stringResource(CoreR.string.settings_language), stringResource(CoreR.string.settings_search_keywords_language), OwnTVIcon.LANGUAGE, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_home_root), stringResource(CoreR.string.settings_search_keywords_home), OwnTVIcon.HOME, TileTone.SECONDARY) { open(SettingsTab.HOME) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.settings_language), stringResource(CoreR.string.settings_search_keywords_language), OwnTVIcon.LANGUAGE, TileTone.PRIMARY,
                 chip = languageChip, chipTone = TileTone.PRIMARY) { open(SettingsTab.LANGUAGE) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_profile), stringResource(CoreR.string.profiles_title), stringResource(CoreR.string.settings_search_keywords_profiles), OwnTVIcon.PERSON, TileTone.SECONDARY) { open(SettingsTab.PROFILES) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(CoreR.string.settings_playlists), stringResource(CoreR.string.settings_search_keywords_playlists), OwnTVIcon.PLAYLIST, TileTone.PRIMARY) { open(SettingsTab.SOURCES) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(CoreR.string.settings_epg_sources), stringResource(CoreR.string.settings_search_keywords_epg), OwnTVIcon.EPG, TileTone.PRIMARY) { open(SettingsTab.EPG) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(CoreR.string.content_epg_time_offset), stringResource(CoreR.string.settings_search_keywords_epg_offset), OwnTVIcon.EPG, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.profiles_title), stringResource(CoreR.string.settings_search_keywords_profiles), OwnTVIcon.PERSON, TileTone.SECONDARY) { open(SettingsTab.PROFILES) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.settings_playlists), stringResource(CoreR.string.settings_search_keywords_playlists), OwnTVIcon.PLAYLIST, TileTone.PRIMARY) { open(SettingsTab.SOURCES) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(CoreR.string.settings_epg_sources), stringResource(CoreR.string.settings_search_keywords_epg), OwnTVIcon.EPG, TileTone.PRIMARY) { open(SettingsTab.EPG) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(CoreR.string.content_epg_time_offset), stringResource(CoreR.string.settings_search_keywords_epg_offset), OwnTVIcon.EPG, TileTone.SECONDARY,
                 chip = epgShiftLabel(epgOffset), chipTone = if (epgOffset == 0) TileTone.SECONDARY else TileTone.PRIMARY) { saveScroll(); dialogReturn = searchFieldFocus; showEpgOffset = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(R.string.settings_live_guide_delay), stringResource(R.string.settings_live_guide_delay_description), OwnTVIcon.EPG, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(R.string.settings_live_guide_delay), stringResource(R.string.settings_live_guide_delay_description), OwnTVIcon.EPG, TileTone.SECONDARY,
                 chip = stringResource(if (liveGuideDelayMs == 0) R.string.settings_live_guide_immediate else R.string.settings_live_guide_after_three), showChevron = false) { settingsVm.setLiveGuideDelayMs(if (liveGuideDelayMs == 0) 3_000 else 0) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(CoreR.string.settings_search_guide_logos), stringResource(CoreR.string.settings_search_keywords_logos), OwnTVIcon.EPG, TileTone.SECONDARY) { open(SettingsTab.EPG) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_content_metadata), stringResource(CoreR.string.settings_customize), stringResource(CoreR.string.settings_search_keywords_customize), OwnTVIcon.SORT, TileTone.PRIMARY) { open(SettingsTab.CUSTOMIZE) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_sidebar_customization), stringResource(CoreR.string.settings_search_keywords_sidebar), OwnTVIcon.MENU, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(CoreR.string.settings_search_guide_logos), stringResource(CoreR.string.settings_search_keywords_logos), OwnTVIcon.EPG, TileTone.SECONDARY) { open(SettingsTab.EPG) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.settings_customize), stringResource(CoreR.string.settings_search_keywords_customize), OwnTVIcon.SORT, TileTone.PRIMARY) { open(SettingsTab.CUSTOMIZE) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_sidebar_customization), stringResource(CoreR.string.settings_search_keywords_sidebar), OwnTVIcon.MENU, TileTone.PRIMARY,
                 chip = navModeLabel(navMenuMode), chipTone = if (navMenuMode == tv.own.owntv.core.settings.SettingsRepository.NavMenuMode.DYNAMIC) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.NAV_MENU) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_ch_paging), stringResource(CoreR.string.settings_search_keywords_ch), OwnTVIcon.CH_NAV, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.settings_ch_paging), stringResource(CoreR.string.settings_search_keywords_ch), OwnTVIcon.CH_NAV, TileTone.PRIMARY,
                 chip = if (chNavEnabled) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = if (chNavEnabled) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.CH_NAV) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_panel_width), stringResource(CoreR.string.settings_search_keywords_panel_width), OwnTVIcon.PANEL_WIDTH, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_panel_width), stringResource(CoreR.string.settings_search_keywords_panel_width), OwnTVIcon.PANEL_WIDTH, TileTone.PRIMARY,
                 chip = if (panelWidthCustom) stringResource(CoreR.string.settings_live_latency_custom) else stringResource(CoreR.string.settings_subtitle_default), chipTone = if (panelWidthCustom) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.PANEL_WIDTH) },
-        SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_guide_width), stringResource(CoreR.string.settings_search_keywords_guide_width), OwnTVIcon.EPG, TileTone.PRIMARY,
+        SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(CoreR.string.settings_guide_width), stringResource(CoreR.string.settings_search_keywords_guide_width), OwnTVIcon.EPG, TileTone.PRIMARY,
             chip = if (guideWidthCustom) stringResource(CoreR.string.settings_live_latency_custom) else stringResource(CoreR.string.settings_subtitle_default), chipTone = if (guideWidthCustom) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.GUIDE_WIDTH) },
-        SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_browsing_lists), stringResource(CoreR.string.settings_search_keywords_browsing), OwnTVIcon.LIST_GRID, TileTone.PRIMARY) { saveScroll(); dialogReturn = browsingRowFocus; showBrowsing = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_theme), stringResource(CoreR.string.settings_search_keywords_theme), OwnTVIcon.THEME, TileTone.PRIMARY,
+        SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.settings_browsing_lists), stringResource(CoreR.string.settings_search_keywords_browsing), OwnTVIcon.LIST_GRID, TileTone.PRIMARY) { saveScroll(); dialogReturn = browsingRowFocus; showBrowsing = true },
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_theme), stringResource(CoreR.string.settings_search_keywords_theme), OwnTVIcon.THEME, TileTone.PRIMARY,
                 chip = themeLabel(themeMode)) { saveScroll(); dialogReturn = searchFieldFocus; showTheme = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_accent), stringResource(CoreR.string.settings_search_keywords_accent), OwnTVIcon.PALETTE, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_accent), stringResource(CoreR.string.settings_search_keywords_accent), OwnTVIcon.PALETTE, TileTone.SECONDARY,
                 chip = if (customAccent.isNotBlank()) customAccent.uppercase() else stringResource(accent.labelRes), chipTone = TileTone.SECONDARY) { saveScroll(); dialogReturn = searchFieldFocus; showAccent = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_focus_highlight), stringResource(CoreR.string.settings_search_keywords_focus), OwnTVIcon.FOCUS_HIGHLIGHT, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_focus_highlight), stringResource(CoreR.string.settings_search_keywords_focus), OwnTVIcon.FOCUS_HIGHLIGHT, TileTone.SECONDARY,
                 chip = focusHighlightChip(focusHighlight, focusHighlightWidth), chipTone = TileTone.SECONDARY) { saveScroll(); dialogReturn = searchFieldFocus; showFocusHighlight = true },
         SettingsSearchEntry(
-            stringResource(CoreR.string.settings_group_appearance),
+            groupLabel(SettingsGroup.LOOK),
             stringResource(CoreR.string.settings_font_customization),
                 stringResource(CoreR.string.settings_search_keywords_fonts),
                 OwnTVIcon.TEXT_SIZE,
@@ -966,7 +951,7 @@ fun SettingsScreen(
             chipTone = TileTone.SECONDARY,
         ) { saveScroll(); dialogReturn = searchFieldFocus; showFontCustomization = true },
         SettingsSearchEntry(
-            stringResource(CoreR.string.settings_group_appearance),
+            groupLabel(SettingsGroup.LOOK),
             stringResource(CoreR.string.settings_popup_size),
             stringResource(CoreR.string.settings_popup_size_description),
             OwnTVIcon.ZOOM,
@@ -974,7 +959,7 @@ fun SettingsScreen(
             chip = stringResource(CoreR.string.common_percent, fontCustomization.popupSizePercent),
             chipTone = TileTone.SECONDARY,
         ) { saveScroll(); dialogReturn = searchFieldFocus; showPopupSize = true },
-        SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_ui_zoom), stringResource(CoreR.string.settings_search_keywords_zoom), OwnTVIcon.ZOOM, TileTone.SECONDARY,
+        SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_ui_zoom), stringResource(CoreR.string.settings_search_keywords_zoom), OwnTVIcon.ZOOM, TileTone.SECONDARY,
                 chip = stringResource(CoreR.string.common_percent, uiZoomPercent), chipTone = TileTone.SECONDARY) { saveScroll(); dialogReturn = searchFieldFocus; showZoom = true },
             SettingsSearchEntry(videoPlayerGroup, stringResource(CoreR.string.settings_quick_live_preview), stringResource(CoreR.string.settings_search_keywords_live_preview), OwnTVIcon.LIVE_TV, TileTone.TERTIARY,
                 chip = if (livePreview) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = if (livePreview) TileTone.PRIMARY else TileTone.SECONDARY, showChevron = false) { toggleLivePreview(searchFieldFocus) },
@@ -989,27 +974,27 @@ fun SettingsScreen(
                 chip = if (autoFrameRate) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = if (autoFrameRate) TileTone.PRIMARY else TileTone.SECONDARY, showChevron = false) { toggleAutoFrameRate(searchFieldFocus) },
             SettingsSearchEntry(videoPlayerGroup, stringResource(CoreR.string.settings_surround_sound), stringResource(CoreR.string.settings_search_keywords_surround), OwnTVIcon.AUDIO, TileTone.SECONDARY,
                 chip = surroundModeLabel(surroundMode), chipTone = if (surroundMode == SurroundMode.STEREO) TileTone.SECONDARY else TileTone.PRIMARY, showChevron = false) { settingsVm.cycleSurroundMode() },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(CoreR.string.settings_catchup), stringResource(CoreR.string.settings_search_keywords_catchup), OwnTVIcon.CATCHUP, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(CoreR.string.settings_catchup), stringResource(CoreR.string.settings_search_keywords_catchup), OwnTVIcon.CATCHUP, TileTone.SECONDARY,
                 chip = when (catchupTz) {
                     SettingsRepository.CatchupTimezone.DEVICE -> stringResource(CoreR.string.settings_device)
                     SettingsRepository.CatchupTimezone.MANUAL -> utcOffsetLabel(catchupOffset)
                 SettingsRepository.CatchupTimezone.AUTO -> stringResource(CoreR.string.settings_catchup_timezone_automatic)
                 }) { saveScroll(); dialogReturn = searchFieldFocus; showCatchupTime = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_playback), stringResource(CoreR.string.settings_video_player), stringResource(CoreR.string.settings_search_keywords_video), OwnTVIcon.VIDEO, TileTone.TERTIARY) { open(SettingsTab.VIDEO) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.PLAYBACK), stringResource(CoreR.string.settings_video_player), stringResource(CoreR.string.settings_search_keywords_video), OwnTVIcon.VIDEO, TileTone.TERTIARY) { open(SettingsTab.VIDEO) },
             // Four screens that had no entry at all, so nothing on them could be found by name.
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_playback), stringResource(CoreR.string.recording_settings_group), stringResource(CoreR.string.settings_search_keywords_recording), OwnTVIcon.LIVE_TV, TileTone.TERTIARY) { open(SettingsTab.RECORDING) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_appearance), stringResource(CoreR.string.settings_glass_effect), stringResource(CoreR.string.settings_search_keywords_glass), OwnTVIcon.SPARKLE, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.PLAYBACK), stringResource(CoreR.string.recording_settings_group), stringResource(CoreR.string.settings_search_keywords_recording), OwnTVIcon.LIVE_TV, TileTone.TERTIARY) { open(SettingsTab.RECORDING) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_glass_effect), stringResource(CoreR.string.settings_search_keywords_glass), OwnTVIcon.SPARKLE, TileTone.PRIMARY,
                 chip = if (glassOn) glassPresetLabel(glassConfig.preset) else stringResource(CoreR.string.common_off), chipTone = if (glassOn) TileTone.PRIMARY else TileTone.SECONDARY) { open(SettingsTab.GLASS_EFFECT) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.settings_content_menus_title), stringResource(CoreR.string.settings_search_keywords_customize), OwnTVIcon.MENU, TileTone.PRIMARY) { open(SettingsTab.CONTENT_MENUS) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.settings_content_menus_title), stringResource(CoreR.string.settings_search_keywords_customize), OwnTVIcon.MENU, TileTone.PRIMARY) { open(SettingsTab.CONTENT_MENUS) },
             SettingsSearchEntry(videoPlayerGroup, stringResource(CoreR.string.settings_subtitle_appearance), stringResource(CoreR.string.settings_search_keywords_subtitle_appearance), OwnTVIcon.SUBTITLE, TileTone.TERTIARY) { jumpToVideo("vp_sub_style") },
             SettingsSearchEntry(videoPlayerGroup, stringResource(CoreR.string.settings_detailed_playback_logging), stringResource(CoreR.string.settings_search_keywords_detailed_logging), OwnTVIcon.INFO, TileTone.SECONDARY) { jumpToVideo("vp_logging") },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_network), stringResource(CoreR.string.common_proxy), stringResource(CoreR.string.settings_search_keywords_proxy), OwnTVIcon.NETWORK, TileTone.SECONDARY) { open(SettingsTab.NETWORK) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_network), stringResource(CoreR.string.settings_dns), stringResource(CoreR.string.settings_search_keywords_dns), OwnTVIcon.DNS, TileTone.SECONDARY) { open(SettingsTab.DNS) },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(CoreR.string.settings_app_startup), stringResource(CoreR.string.settings_search_keywords_startup), OwnTVIcon.POWER, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.common_proxy), stringResource(CoreR.string.settings_search_keywords_proxy), OwnTVIcon.NETWORK, TileTone.SECONDARY) { open(SettingsTab.NETWORK) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.settings_dns), stringResource(CoreR.string.settings_search_keywords_dns), OwnTVIcon.DNS, TileTone.SECONDARY) { open(SettingsTab.DNS) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.settings_app_startup), stringResource(CoreR.string.settings_search_keywords_startup), OwnTVIcon.POWER, TileTone.SECONDARY,
                 chip = startupLabel(startupMode)) { saveScroll(); dialogReturn = searchFieldFocus; showStartup = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(CoreR.string.settings_version_updates), stringResource(CoreR.string.settings_search_keywords_updates), OwnTVIcon.REFRESH, TileTone.PRIMARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.settings_version_updates), stringResource(CoreR.string.settings_search_keywords_updates), OwnTVIcon.REFRESH, TileTone.PRIMARY,
                 chip = "v${tv.own.owntv.BuildConfig.VERSION_NAME}") { saveScroll(); dialogReturn = searchFieldFocus; showUpdate = true },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_app), stringResource(R.string.app_update_automatic_title), stringResource(CoreR.string.settings_search_keywords_update_auto), OwnTVIcon.REFRESH, TileTone.SECONDARY,
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(R.string.app_update_automatic_title), stringResource(CoreR.string.settings_search_keywords_update_auto), OwnTVIcon.REFRESH, TileTone.SECONDARY,
                 chip = if (updateCheckOnStart) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = if (updateCheckOnStart) TileTone.PRIMARY else TileTone.SECONDARY, showChevron = false) { settingsVm.setUpdateCheckOnStart(!updateCheckOnStart) },
         )
         // Rows that already have a bespoke entry above. Those are richer than a generic one — they flip
@@ -1061,25 +1046,25 @@ fun SettingsScreen(
                 )
             }
         val specificEntries = listOf(
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_sources), stringResource(R.string.catchup_clock_by_playlist), stringResource(R.string.catchup_clock_source_note), OwnTVIcon.CATCHUP, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(R.string.catchup_clock_by_playlist), stringResource(R.string.catchup_clock_source_note), OwnTVIcon.CATCHUP, TileTone.SECONDARY) {
                 saveScroll(); dialogReturn = searchFieldFocus; showCatchupSourceClock = true
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.channel_versions_group), stringResource(CoreR.string.channel_versions_group_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.channel_versions_group), stringResource(CoreR.string.channel_versions_group_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.VERSIONS
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(CoreR.string.channel_versions_priority), stringResource(CoreR.string.channel_versions_priority_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.channel_versions_priority), stringResource(CoreR.string.channel_versions_priority_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.PRIORITY
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(R.string.channel_recovery_timeout), stringResource(R.string.channel_recovery_timeout_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.channel_recovery_timeout), stringResource(R.string.channel_recovery_timeout_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.RECOVERY_TIMEOUT
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(R.string.tv_avo_mode_title), stringResource(R.string.tv_avo_mode_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.tv_avo_mode_title), stringResource(R.string.tv_avo_mode_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.TV_AVO
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(R.string.simple_mode_categories), stringResource(R.string.simple_mode_categories_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.simple_mode_categories), stringResource(R.string.simple_mode_categories_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.HIDE_CATEGORIES
             },
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_layout), stringResource(R.string.simple_mode_sidebar), stringResource(R.string.simple_mode_sidebar_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.simple_mode_sidebar), stringResource(R.string.simple_mode_sidebar_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.HIDE_SIDEBAR
             },
         ) + listOf(
@@ -1087,11 +1072,11 @@ fun SettingsScreen(
             CoreR.string.media_internal_quota to tv.own.owntv.features.settings.RecordingSettingsEntry.INTERNAL_QUOTA,
             CoreR.string.media_external_quota to tv.own.owntv.features.settings.RecordingSettingsEntry.EXTERNAL_QUOTA,
         ).map { (title, target) ->
-            SettingsSearchEntry(stringResource(CoreR.string.recording_settings_group), stringResource(title), stringResource(CoreR.string.media_quota_description), OwnTVIcon.FOLDER, TileTone.SECONDARY) {
+            SettingsSearchEntry(groupLabel(SettingsGroup.PLAYBACK), stringResource(title), stringResource(CoreR.string.media_quota_description), OwnTVIcon.FOLDER, TileTone.SECONDARY) {
                 open(SettingsTab.RECORDING); recordingEntry = target
             }
         } + tv.own.owntv.core.network.DohPresets.all.map { (title, _) ->
-            SettingsSearchEntry(stringResource(CoreR.string.settings_group_network), title, stringResource(CoreR.string.settings_search_keywords_dns), OwnTVIcon.NETWORK, TileTone.SECONDARY) { open(SettingsTab.DNS) }
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), title, stringResource(CoreR.string.settings_search_keywords_dns), OwnTVIcon.NETWORK, TileTone.SECONDARY) { open(SettingsTab.DNS) }
         }
         val tokens = remember(searchQuery) { settingsSearchTokens(searchQuery) }
         val catalogueEntries = categories.flatMap { (group, rows) -> rows.map { row ->
@@ -1138,8 +1123,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(CoreR.string.settings_title),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.screenTitle,
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1214,9 +1198,6 @@ fun SettingsScreen(
                 ) {
                     item(key = "spine_head") { SpineHeader() }
                     itemsIndexed(categories, key = { _, (g, _) -> g.key }) { i, (group, rows) ->
-                        // Quick is group zero and belongs to the user, not to the nine; a hairline
-                        // keeps it recognisably apart from them.
-                        if (i == 1) SpineSeparator()
                         SpineItem(
                             label = group.label,
                             summary = group.summary,
@@ -3710,9 +3691,6 @@ private fun RootItemContent(
 // the frosted pass with the blur removed, so both material modes must land on the *same* silhouette.
 // ---------------------------------------------------------------------------------------------
 
-/** The value column, the count badges and the eyebrows. Fixed on purpose — see [SettingsMono]. */
-private val SettingsMono = FontFamily(Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold))
-
 /**
  * Design tokens, straight from the mockup's `:root`. `veil`/`veil2` are the neutral washes an idle
  * icon tile and a hovered row sit on; everything accent-tinted is derived from [primary] so a custom
@@ -3803,12 +3781,12 @@ internal fun SettingsIconTile(icon: OwnTVIcon, hot: Boolean, size: Dp = Settings
     }
 }
 
-/** A mono label: the count badges, the sheet tag, the spine eyebrow. */
+/** A small label in the interface font: the count badges, the sheet tag, the spine eyebrow. */
 @Composable
 internal fun MonoText(text: String, size: androidx.compose.ui.unit.TextUnit, color: Color, letterSpacing: androidx.compose.ui.unit.TextUnit = 0.sp, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        fontFamily = SettingsMono,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularDigits),
         fontWeight = FontWeight.SemiBold,
         fontSize = size,
         letterSpacing = letterSpacing,
@@ -3894,7 +3872,8 @@ internal fun SpineItem(
                     fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = colors.onSurface,
-                    maxLines = 1,
+                    // A long name wraps: a group cut off at "Playback and rec…" names nothing.
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -4093,18 +4072,6 @@ private fun SearchChip(onClick: () -> Unit) {
             )
         }
     }
-}
-
-/** The one hairline on the spine: Quick belongs to the user, the nine groups below it do not. */
-@Composable
-private fun SpineSeparator() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-            .height(1.dp)
-            .background(OwnTVTheme.colors.outlineVariant),
-    )
 }
 
 /** The spine's foot: one quiet line saying the accent you are seeing is following your cursor. */
@@ -4373,7 +4340,7 @@ private fun SettingsSearchEntry(
 }
 
 /**
- * A sheet value: monospaced so the whole column lines up under itself, accent when the row is set to
+ * A sheet value: equal-width digits so the column lines up under itself, accent when the row is set to
  * something and muted on its default/off state.
  */
 @Composable
@@ -4381,10 +4348,9 @@ private fun ValueText(text: String, active: Boolean) {
     val colors = OwnTVTheme.colors
     Text(
         text = text,
-        fontFamily = SettingsMono,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularDigits),
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
-        letterSpacing = 0.13.sp,
         color = if (active) colors.primary else colors.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

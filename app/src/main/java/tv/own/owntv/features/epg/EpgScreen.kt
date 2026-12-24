@@ -107,6 +107,7 @@ import tv.own.owntv.ui.format.rememberBestDateFormatter
 import tv.own.owntv.ui.format.rememberSystemTimeFormatter
 import tv.own.owntv.core.theme.GlassSurface
 import tv.own.owntv.ui.theme.OwnTVTheme
+import tv.own.owntv.ui.theme.screenTitle
 
 @Composable
 private fun guideSortLabel(sort: SettingsRepository.GuideSort): String = stringResource(
@@ -433,7 +434,7 @@ fun EpgScreen(
             FocusableSurface(onClick = onBack, modifier = Modifier.size(44.dp).semantics { contentDescription = backDescription }, shape = RoundedCornerShape(14.dp), contentAlignment = Alignment.Center, surface = GlassSurface.CARDS) { _ ->
                 OwnTVIcon(OwnTVIcon.BACK, tint = colors.onSurface, modifier = Modifier.size(20.dp))
             }
-            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.headlineLarge, color = colors.onSurface)
+            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.screenTitle, color = colors.onSurface)
             val formatHeaderDate = rememberBestDateFormatter("EEEdMMM")
             if (state.now > 0) {
                 // The day being browsed: "now" on open; follows the cursor when D-padding left into

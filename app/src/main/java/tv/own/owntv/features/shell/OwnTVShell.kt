@@ -1298,6 +1298,10 @@ fun OwnTVShell(
                         selectedSection == MainSection.LIVE_TV -> LiveScreen(
                             lockedKey = if (simple.hideCategories) LiveKey.All else null,
                             channelsOnly = channelsOnly,
+                            // The strip only has the clock and playlist on its right. Audio mode fills it,
+                            // and with categories shown the list lives inside a bordered panel.
+                            topRise = if (simple.hideCategories && !channelsOnly && playerMode != PlayerMode.AUDIO)
+                                Dimens.TopBarCompactHeight - 4.dp else 0.dp,
                             onFullscreen = { openFullscreen() },
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
                             previewEnabled = playerMode == PlayerMode.NONE,

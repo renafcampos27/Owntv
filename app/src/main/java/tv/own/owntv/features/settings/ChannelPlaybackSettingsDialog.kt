@@ -1,6 +1,7 @@
 package tv.own.owntv.features.settings
 
 import tv.own.owntv.core.R as CoreR
+import tv.own.owntv.core.content.SearchText
 import tv.own.owntv.R
 
 import androidx.activity.compose.BackHandler
@@ -528,7 +529,7 @@ private fun BatchChannelPlaybackEditor(
         var channelFilterQuery by remember { mutableStateOf("") }
         val displayedChannels = remember(filteredChannels, channelFilterQuery) {
             if (channelFilterQuery.isBlank()) filteredChannels
-            else filteredChannels.filter { it.name.contains(channelFilterQuery.trim(), ignoreCase = true) }
+            else filteredChannels.filter { SearchText.contains(it.name, channelFilterQuery) }
         }
         var visibleLimit by remember(channelFilterQuery, selectedCategoryId, batchQuery) { mutableIntStateOf(100) }
         val pickerFocus = remember { FocusRequester() }

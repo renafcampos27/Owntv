@@ -9,6 +9,7 @@ import tv.own.owntv.core.R as CoreR
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 
 import tv.own.owntv.ui.components.FocusRequestGuard
@@ -45,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -80,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -136,7 +139,7 @@ import tv.own.owntv.ui.format.rememberSystemTimeFormatter
 import tv.own.owntv.ui.theme.Dimens
 import tv.own.owntv.core.theme.GlassSurface
 import tv.own.owntv.ui.theme.OwnTVTheme
-import tv.own.owntv.ui.theme.LocalPopupFontFamily
+import tv.own.owntv.ui.theme.screenTitle
 import tv.own.owntv.core.live.LiveKey
 import tv.own.owntv.core.live.EpgNowNext
 
@@ -156,6 +159,8 @@ fun LiveScreen(
      */
     lockedKey: LiveKey? = null,
     channelsOnly: Boolean = false,
+    /** How far the list pane may climb into the empty left half of the shell's top strip. */
+    topRise: Dp = 0.dp,
     startupFocusIsCurrent: (() -> Boolean)? = null,
 ) {
     val vm: LiveViewModel = koinViewModel()
@@ -679,6 +684,7 @@ fun LiveScreen(
             modifier = Modifier
                 .then(if (channelsOnly || compact) Modifier.weight(1f) else Modifier.width(panels?.list ?: Dimens.ChannelListWidth))
                 .fillMaxHeight()
+                .riseBy(if (compact) 0.dp else topRise)
                 // Track whether this pane holds focus so chNavPaging only consumes CH keys when it does.
                 .onFocusChanged { channelPaneFocused = it.hasFocus }
                 // CH+- key paging for this channel list. Long-press jumps to first/last channel;
@@ -766,7 +772,7 @@ fun LiveScreen(
             }
             Text(
                 stringResource(tv.own.owntv.R.string.live_list_title),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.screenTitle,
                 color = OwnTVTheme.colors.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -794,7 +800,14 @@ fun LiveScreen(
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.testTag("owntv_channel_list"), state = effectiveListState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Sized by the longest number loaded so far, and never narrowed while the same list is open.
+                var numberDigits by remember(selectedKey) { mutableStateOf(0) }
+                val loadedDigits = remember(channels.itemSnapshotList) {
+                    tv.own.owntv.ui.components.channelNumberDigits(channels.itemSnapshotList.items.asSequence().map { it.number })
+                }
+                SideEffect { if (loadedDigits > numberDigits) numberDigits = loadedDigits }
+                val numberWidth = tv.own.owntv.ui.components.channelNumberWidth(maxOf(numberDigits, loadedDigits))
+                LazyColumn(modifier = Modifier.testTag("owntv_channel_list"), state = effectiveListState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     items(
                         count = channels.itemCount,
                         key = channels.itemKey { it.id },
@@ -848,6 +861,7 @@ fun LiveScreen(
                                 vm = vm, isFocusedChannel = isFocusedChannel,
                                 isCurrentChannel = currentPlayingChannel?.let { vm.matchesChannelRow(channel, it) } == true,
                                 showNumber = showChannelNumbers,
+                                numberWidth = numberWidth,
                                 providerName = providerNames[channel.sourceId],
                                 modifier = rowModifier.testTag("owntv_channel_$chId").onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft &&
@@ -1086,6 +1100,14 @@ fun LiveScreen(
     }
 }
 
+/** Starts [rise] higher and keeps its bottom edge, so the content gains that height. */
+private fun Modifier.riseBy(rise: Dp): Modifier = if (rise <= 0.dp) this else layout { measurable, constraints ->
+    val px = rise.roundToPx()
+    val taller = constraints.copy(minHeight = constraints.minHeight + px, maxHeight = constraints.maxHeight + px)
+    val placeable = measurable.measure(taller)
+    layout(placeable.width, placeable.height - px) { placeable.place(0, -px) }
+}
+
 @Composable
 private fun ChannelRow(
     channel: ChannelEntity,
@@ -1098,6 +1120,7 @@ private fun ChannelRow(
     isFocusedChannel: Boolean,
     isCurrentChannel: Boolean = false,
     showNumber: Boolean = true,
+    numberWidth: Dp,
     providerName: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1131,15 +1154,15 @@ private fun ChannelRow(
     ) { focused ->
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 tv.own.owntv.ui.components.ChannelLogoTile(
                     logoUrl = channel.displayLogoUrl,
                     playlistLogoUrl = channel.logoUrl,
                     sourceId = channel.sourceId,
-                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)),
                 ) {
                     OwnTVIcon(OwnTVIcon.LIVE_TV, tint = colors.onSurfaceVariant, modifier = Modifier.size(24.dp))
                 }
@@ -1149,6 +1172,7 @@ private fun ChannelRow(
                     tv.own.owntv.ui.components.ChannelNumberColumn(
                         number = channel.number,
                         color = colors.onSurfaceVariant,
+                        width = numberWidth,
                     )
                 }
                 // Name + (optional) current programme. The subtitle is rendered only when guide data exists,
@@ -1339,7 +1363,10 @@ private fun LivePreviewPane(
 ) {
     val previewEngine = vm.previewEngine
     val guide by vm.browseNowNext.collectAsStateWithLifecycle()
-    val nowNext = guide.second.takeIf { guide.first == channel?.id }
+    // Until the read owned by this channel lands (it waits for the remote to stop), the guide is unknown,
+    // not missing.
+    val guideLoading = guide.first != channel?.id
+    val nowNext = guide.second.takeUnless { guideLoading }
     val singleSessionBlocked by vm.previewBlockedSingleSession.collectAsStateWithLifecycle()
     val colors = OwnTVTheme.colors
     val previewState by previewEngine.state.collectAsStateWithLifecycle()
@@ -1427,7 +1454,7 @@ private fun LivePreviewPane(
 
         // Metadata row — category · inferred genre (with colour dot) · catch-up status · EPG status.
         // All informational, never focusable.
-        ChannelMetaRow(channel = channel, categoryName = categoryName, nowNext = nowNext)
+        ChannelMetaRow(channel = channel, categoryName = categoryName, nowNext = nowNext, guideLoading = guideLoading)
 
         EpgSection(nowNext)
 
@@ -1454,6 +1481,7 @@ private fun ChannelMetaRow(
     channel: ChannelEntity,
     categoryName: String?,
     nowNext: EpgNowNext?,
+    guideLoading: Boolean,
 ) {
     val colors = OwnTVTheme.colors
     // Genre is inferred from the channel's real category name. Unmatched categories fall back to OTHER
@@ -1467,6 +1495,7 @@ private fun ChannelMetaRow(
     // public property declared in another module.
     val coverageDays = nowNext?.coverageDays
     val epgStatus = when {
+        guideLoading -> stringResource(CoreR.string.settings_loading)
         nowNext == null || (nowNext.now == null && nowNext.next == null) -> stringResource(CoreR.string.content_no_epg)
         coverageDays != null && coverageDays > 0 -> stringResource(CoreR.string.content_epg_days, coverageDays)
         else -> stringResource(CoreR.string.content_epg)
@@ -1527,7 +1556,6 @@ private fun MetaChipBadge(chip: MetaChip) {
             chip.text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
-            fontFamily = LocalPopupFontFamily.current,
             fontWeight = FontWeight.Medium,
             maxLines = 1,                   // never wrap — keeps every chip the same height
             overflow = TextOverflow.Ellipsis,

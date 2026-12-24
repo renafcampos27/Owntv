@@ -3,6 +3,7 @@ package tv.own.owntv.features.update
 import android.content.Context
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import tv.own.owntv.core.settings.SettingsRepository
@@ -26,9 +27,17 @@ internal suspend fun checkForUpdateAtStartup(
     lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
     val now = System.currentTimeMillis()
     if (!startupCheckDue(last, now)) return
-    val before = manager.state.value
-    if (before == UpdateManager.State.Checking) return
-    manager.check(automatic = true)
+    if (checkCompleted(manager.state) { manager.check(automatic = true) }) {
+        prefs.edit().putLong(LAST_CHECK, now).apply()
+    }
+}
+
+/** True only when the server answered; a failed or vetoed check is due again at the next launch. */
+internal suspend fun checkCompleted(state: StateFlow<UpdateManager.State>, check: () -> Unit): Boolean {
+    val before = state.value
+    if (before == UpdateManager.State.Checking) return false
+    check()
     // A server deadline or an update already in progress can veto a new check.
-    if (manager.state.value !== before) prefs.edit().putLong(LAST_CHECK, now).apply()
+    if (state.value === before) return false
+    return state.first { it != UpdateManager.State.Checking } !is UpdateManager.State.Failed
 }

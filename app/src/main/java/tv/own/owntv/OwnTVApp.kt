@@ -10,6 +10,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -88,6 +89,7 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
         tv.own.owntv.core.CoreBuildInfo.edgeKey = BuildConfig.TMDB_EDGE_KEY
         tv.own.owntv.core.CoreBuildInfo.devTools = BuildConfig.DEV_TOOLS
         tv.own.owntv.core.CoreBuildInfo.debug = BuildConfig.DEBUG
+        appScope.launch { tv.own.owntv.features.epg.ProgrammeReminderPersistence.run(this@OwnTVApp) }
         tv.own.owntv.core.CoreBuildInfo.diagnosticBuild = BuildConfig.DIAGNOSTIC_BUILD
         // This app's own releases, which the in-app updater asks about. Core defaults to exactly
         // this value, so the line changes nothing today — it is here so the television names its own
@@ -135,6 +137,13 @@ class OwnTVApp : Application(), SingletonImageLoader.Factory, androidx.work.Conf
                 tv.own.owntv.features.settings.SimpleModePreferences.applyTvDefaultsOnce(this@OwnTVApp) {
                     GlobalContext.get().get<tv.own.owntv.core.customize.CustomizationStore>()
                         .disableChannelVersionPriority()
+                }
+                tv.own.owntv.features.settings.SimpleModePreferences.applySingleTypefaceOnce(this@OwnTVApp) {
+                    val fonts = settings.fontCustomization.first()
+                    // Only the old default is replaced; any other font in the menus was the user's own choice.
+                    if (fonts.popupFamily == tv.own.owntv.core.theme.AppFontFamily.LORA) {
+                        settings.setFontCustomization(fonts.copy(popupFamily = fonts.mainFamily))
+                    }
                 }
                 tv.own.owntv.features.settings.observeTvAvoChannelPreset(
                     tv.own.owntv.features.settings.SimpleModePreferences.observe(this@OwnTVApp),

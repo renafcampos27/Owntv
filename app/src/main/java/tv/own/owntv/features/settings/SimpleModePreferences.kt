@@ -56,6 +56,21 @@ object SimpleModePreferences {
         }
     }
 
+    private val singleTypefaceApplied = booleanPreferencesKey("popups_use_interface_font_20261223")
+
+    /** Menus used to default to a serif of their own. Bring them to the interface font once; a later choice stays. */
+    suspend fun applySingleTypefaceOnce(context: Context, unify: suspend () -> Unit) =
+        applySingleTypefaceOnce(context.applicationContext.simpleModeStore, unify)
+
+    internal suspend fun applySingleTypefaceOnce(store: DataStore<Preferences>, unify: suspend () -> Unit) {
+        store.edit { prefs ->
+            if (prefs[singleTypefaceApplied] != true) {
+                unify()
+                prefs[singleTypefaceApplied] = true
+            }
+        }
+    }
+
     suspend fun setRecoveryTimeout(context: Context, seconds: Int) {
         context.applicationContext.simpleModeStore.edit { it[recoveryTimeout] = RecoveryTimeout.normalize(seconds) }
     }

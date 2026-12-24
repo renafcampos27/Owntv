@@ -68,6 +68,7 @@ import tv.own.owntv.ui.components.trapVerticalFocusExit
 import tv.own.owntv.ui.format.formatBestDateTime
 import tv.own.owntv.ui.theme.Dimens
 import tv.own.owntv.ui.theme.OwnTVTheme
+import tv.own.owntv.ui.theme.screenTitle
 
 /**
  * Everything the recorder has done, is doing, or could not do.
@@ -271,7 +272,7 @@ fun RecordingsScreen(
         if (!embedded) {
             Text(
                 stringResource(CoreR.string.recording_title),
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.screenTitle,
                 color = colors.onSurface,
             )
             Spacer(Modifier.height(6.dp))

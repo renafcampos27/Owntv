@@ -1,6 +1,7 @@
 package tv.own.owntv.features.settings
 
 import tv.own.owntv.core.R as CoreR
+import tv.own.owntv.core.content.SearchText
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -262,17 +263,17 @@ fun LanguageSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             viewModel.pickerRows
         } else {
             viewModel.pickerRows.filter { locale ->
-                locale.endonym.contains(q, ignoreCase = true) ||
-                    locale.englishName.contains(q, ignoreCase = true) ||
-                    locale.languageTag.contains(q, ignoreCase = true)
+                SearchText.contains(locale.endonym, q) ||
+                    SearchText.contains(locale.englishName, q) ||
+                    SearchText.contains(locale.languageTag, q)
             }
         }
     }
     val showSystemDefault = remember(query, systemLabel, systemDesc) {
         val q = query.trim()
         q.isEmpty() ||
-            systemLabel.contains(q, ignoreCase = true) ||
-            systemDesc.contains(q, ignoreCase = true)
+            SearchText.contains(systemLabel, q) ||
+            SearchText.contains(systemDesc, q)
     }
 
     val selectedFocus = remember { FocusRequester() }

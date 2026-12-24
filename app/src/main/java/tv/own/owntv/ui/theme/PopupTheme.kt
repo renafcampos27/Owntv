@@ -10,8 +10,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Typography
 
 /**
- * Popup typography is separate from the main interface. Lora remains the default, while the user
- * may choose any bundled family without changing the popup host's established geometry scaling.
+ * Popup typography is separate from the main interface. It follows the interface font unless the user
+ * chooses another bundled family, without changing the popup host's established geometry scaling.
  */
 private val LocalPopupTypographyApplied = compositionLocalOf { false }
 

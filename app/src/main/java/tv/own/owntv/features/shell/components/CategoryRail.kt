@@ -1,6 +1,7 @@
 package tv.own.owntv.features.shell.components
 
 import tv.own.owntv.core.R as CoreR
+import tv.own.owntv.core.content.SearchText
 
 import tv.own.owntv.ui.components.ContextMenuDivider
 
@@ -171,7 +172,7 @@ fun CategoryRail(
     val visible = remember(categories, query) {
         val q = query.trim()
         if (q.isEmpty()) categories.indices.toList()
-        else categories.indices.filter { categories[it].fullName.contains(q, ignoreCase = true) }
+        else categories.indices.filter { SearchText.contains(categories[it].fullName, q) }
     }
     val searchFocus = remember { FocusRequester() }
     val categoryKeys = remember(categories) { railCategoryKeys(categories) }

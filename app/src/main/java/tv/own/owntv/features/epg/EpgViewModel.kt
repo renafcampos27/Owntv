@@ -46,6 +46,8 @@ import tv.own.owntv.core.parser.XtreamClient
 import tv.own.owntv.core.customize.CustomizationStore
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.customize.railCategories
+import tv.own.owntv.core.customize.renamedChannels
+import tv.own.owntv.core.content.SearchText
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.core.database.entity.ContentOrderEntity
 import tv.own.owntv.core.database.entity.EpgProgrammeEntity
@@ -1086,9 +1088,8 @@ class EpgViewModel(
         // Respect customizations: hidden channels stay out of the guide, renames show.
         val cust = customize.observe(pid, MediaType.LIVE).first()
         val q = _query.value.trim()
-        val renamed = guideRenamedCandidates(cust.itemNames, q, playlistIds.toSet(), MAX_CHANNELS,
-            remote = { source, tails -> channelDao.findByRemoteIds(source, tails) },
-            named = { source, names -> channelDao.findByNames(source, names) })
+        val renamed = if (q.isEmpty()) emptyList()
+            else channelDao.renamedChannels(cust.itemNames, playlistIds, MAX_CHANNELS) { SearchText.contains(it, q) }
         fun renamedGuideId(ch: ChannelEntity): String? =
             (cust.epgMatchResolver.epgIdFor(ch) ?: cust.epgFallbackFor(ch) ?: ch.epgChannelId)?.trim()?.lowercase()
         // Source and key parameters share SQLite's older 999-bind limit.
@@ -1256,7 +1257,7 @@ class EpgViewModel(
                 val ch = resolved[CustomizeKeys.tailOf(key)]?.singleOrNull() ?: continue
                 if (CustomizeKeys.channel(ch) in byKey) continue // already in the list, already overridden
                 val name = cust.itemNames[key] ?: ch.name
-                if (query.isNotBlank() && !name.contains(query, ignoreCase = true)) continue
+                if (query.isNotBlank() && !SearchText.contains(name, query)) continue
                 overridden.add(ch.copy(epgChannelId = if (key in cust.epgMatches) epgId else ch.epgChannelId, name = name))
             }
         }

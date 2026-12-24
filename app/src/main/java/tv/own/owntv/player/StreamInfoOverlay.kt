@@ -38,7 +38,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -167,9 +166,8 @@ fun StreamInfoOverlay(player: PlaybackEngine, modifier: Modifier = Modifier) {
                             !details && value is StreamInfoValue.Decoder -> value.forSummary().displayText(res, compact = true)
                             else -> row.value.displayText(res, compact = true)
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = tv.own.owntv.ui.theme.TabularDigits),
                         color = Color.White,
-                        fontFamily = FontFamily.Monospace,
                         modifier = Modifier.weight(1f),
                     )
                 }

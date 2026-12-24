@@ -1,6 +1,7 @@
 package tv.own.owntv.features.settings
 
 import tv.own.owntv.core.R as CoreR
+import tv.own.owntv.core.content.SearchText
 import tv.own.owntv.core.network.PlaybackTlsPolicy
 
 import androidx.activity.compose.BackHandler
@@ -1971,7 +1972,7 @@ private fun liveFormatTimeoutLabel(milliseconds: Int): String = when {
     milliseconds < 1_000 -> stringResource(CoreR.string.settings_channel_ms, milliseconds)
     milliseconds % 1_000 == 0 -> stringResource(R.string.settings_live_format_attempt_seconds, milliseconds / 1_000)
     else -> {
-        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.getDefault()
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.US
         val seconds = tv.own.owntv.ui.format.OneDecimalFormatter.format(milliseconds / 1_000.0, locale)
         stringResource(R.string.settings_live_format_attempt_decimal_seconds, seconds)
     }
@@ -2254,7 +2255,7 @@ internal fun PickerDialog(
     var query by remember { mutableStateOf("") }
     // When searchable, filter the option labels live (e.g. finding a category among hundreds).
     val shown = if (searchable && query.isNotBlank()) {
-        options.filter { it.second.contains(query.trim(), ignoreCase = true) }
+        options.filter { SearchText.contains(it.second, query) }
     } else {
         options
     }

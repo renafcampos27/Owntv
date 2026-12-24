@@ -63,6 +63,8 @@ import tv.own.owntv.core.customize.CategoryMove
 import tv.own.owntv.core.customize.CategoryRailEditor
 import tv.own.owntv.core.customize.MoveKind
 import tv.own.owntv.core.customize.railCategories
+import tv.own.owntv.core.customize.renamedChannels
+import tv.own.owntv.core.content.SearchText
 import tv.own.owntv.core.database.dao.CategoryDao
 import tv.own.owntv.core.database.dao.ChannelDao
 import tv.own.owntv.core.database.dao.ContentOrderDao
@@ -1098,6 +1100,7 @@ class LiveViewModel(
         sortMode,
         custResolved,
     ) { key, c, query, sort, cs -> Args(key, c, query, sort, cs) }
+        .mapLatest { args -> args.copy(renamed = renamedMatches(args)) }
         // Rebuild the pager when a folder gains/loses manual order (C3): the fast-path plain
         // PagingSource doesn't observe content_order, so the switch must recreate it.
         .combine(orderedContexts) { args, _ -> args }
@@ -1116,7 +1119,7 @@ class LiveViewModel(
                 ),
             ) {
                 val pageRevision = catalogRevision.value
-                val base = pagingSource(key, c, query, sort)
+                val base = pagingSource(key, c, query, sort, args.renamed)
                 groupedCount.value = null
                 if (!cs.cust.groupChannelVersions) base else GroupedChannelPagingSource(
                     delegate = base,
@@ -1159,7 +1162,13 @@ class LiveViewModel(
         if (index >= 0) categoryScrollPositions[key] = index
     }
 
-    private data class Args(val key: LiveKey, val ctx: Ctx, val query: String, val sort: SettingsRepository.SortMode, val cs: CustState)
+    private data class Args(val key: LiveKey, val ctx: Ctx, val query: String, val sort: SettingsRepository.SortMode, val cs: CustState,
+        /** Channels the user renamed to something the query matches; the database only has the provider's names. */
+        val renamed: List<Long> = emptyList())
+
+    private suspend fun renamedMatches(args: Args): List<Long> =
+        if (args.query.isBlank()) emptyList()
+        else channelDao.renamedChannels(args.cs.cust.itemNames, args.ctx.sourceIds, MAX_RENAMED_MATCHES) { SearchText.contains(it, args.query) }.map { it.id }
 
     /** Hide the focused channel from all lists (undo via Settings → Customize → Hidden channels). */
     fun hideChannel(channel: ChannelEntity) {
@@ -1408,6 +1417,7 @@ class LiveViewModel(
                 resolver = streamUrlResolver, forceMpvStore = forceMpvStore,
                 label = ::channelNumberLabel, sourceLookup = ::getSource,
                 backToLiveEdge = ::clearTimeshift,
+                connectivity = connectivity,
                 liveFormatGroup = { ChannelAlternatives.key(it.name) },
                 formatRecoveryExhausted = ::recoverExhaustedVersion,
                 recoveryStopped = { channel, choice ->
@@ -1711,11 +1721,11 @@ class LiveViewModel(
                     }
                     val ids = if (args.cs.cust.groupChannelVersions) {
                         groupedBrowseIds?.takeIf { it.first == args && it.second == catalogRevision.value }?.third
-                            ?: collectZapIds(GroupedChannelPagingSource(pagingSource(args.key, args.ctx, args.query, args.sort), include,
+                            ?: collectZapIds(GroupedChannelPagingSource(pagingSource(args.key, args.ctx, args.query, args.sort, args.renamed), include,
                                 { ChannelVersionPolicy.groupKey(it, args.cs.cust) },
                                 { previous, next -> ChannelVersionPolicy.ordered(listOf(previous, next), args.cs.cust).first() },
                             )) { true }
-                    } else collectZapIds(pagingSource(args.key, args.ctx, args.query, args.sort), include)
+                    } else collectZapIds(pagingSource(args.key, args.ctx, args.query, args.sort, args.renamed), include)
                     if (!current() || ids.isEmpty()) return@withContext emptyList()
                     val candidates = ids.toHashSet()
                     val anchor = channel.id.takeIf { it in candidates }
@@ -2046,11 +2056,11 @@ class LiveViewModel(
                         if (args.cs.cust.groupChannelVersions) {
                             groupedBrowseIds?.takeIf { it.first == args && it.second == revision }?.third
                                 ?: collectZapIds(GroupedChannelPagingSource(
-                                    pagingSource(args.key, args.ctx, args.query, args.sort), include,
+                                    pagingSource(args.key, args.ctx, args.query, args.sort, args.renamed), include,
                                     { ch -> ChannelVersionPolicy.groupKey(ch, args.cs.cust) },
                                     { previous, next -> ChannelVersionPolicy.ordered(listOf(previous, next), args.cs.cust).first() },
                                 )) { true }
-                        } else collectZapIds(pagingSource(args.key, args.ctx, args.query, args.sort), include)
+                        } else collectZapIds(pagingSource(args.key, args.ctx, args.query, args.sort, args.renamed), include)
                     }.also { ids = it; indexedRevision = revision }
                     if (!current()) return@loader null
                     if (catalogRevision.value != revision) { ids = null; return@repeat }
@@ -2602,7 +2612,9 @@ class LiveViewModel(
                         _alternativeVersionNotice.compareAndSet(tuneId, null)
                     }
                 }
-                if (!opened) {
+                if (!opened && skipInitial && liveTuner.resumeLater(channel, tuneId)) {
+                    _playingChannel.value = channel // a provider outage: ask for the same channel again
+                } else if (!opened) {
                     _failedLiveTuneId.value = tuneId
                     android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.channel_recovery_failed, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -2936,7 +2948,7 @@ class LiveViewModel(
                     httpHeaders = StreamHeaders.forSource(source, ch.httpHeaders),
                     contentKey = tv.own.owntv.core.player.catchupPinKey(ch), reconnectProvider = archive.reconnect,
                     manifestType = archive.manifestTypes[url], archiveAlternatives = archive.alternatives,
-                    archiveManifestTypes = archive.manifestTypes)
+                    archiveManifestTypes = archive.manifestTypes, sourceId = ch.sourceId)
                 _catchupActive.value = true
                 playingCatchupProgramme = programme
                 observeReplayStart(owner, programme)
@@ -3155,6 +3167,7 @@ class LiveViewModel(
             manifestType = archive.manifestTypes[url],
             archiveAlternatives = archive.alternatives,
             archiveManifestTypes = archive.manifestTypes,
+            sourceId = ch.sourceId,
         )
         recordLiveHistory(ch, owner.profileId, immediate = true)
         return archive.displayStartMs ?: startMs
@@ -3247,7 +3260,7 @@ class LiveViewModel(
         return if (preferred >= 0) profileDao.resolveExistingProfileId(preferred) else null
     }
 
-    private fun pagingSource(key: LiveKey, c: Ctx, query: String, sort: SettingsRepository.SortMode): PagingSource<Int, ChannelEntity> =
+    private fun pagingSource(key: LiveKey, c: Ctx, query: String, sort: SettingsRepository.SortMode, renamed: List<Long>): PagingSource<Int, ChannelEntity> =
         livePagingSource(
             key = key,
             profileId = c.profileId,
@@ -3258,6 +3271,7 @@ class LiveViewModel(
             customCategoryDao = customCategoryDao,
             contextKey = { folderContextKeys.value[it] },
             hasManualOrder = { it in orderedContexts.value },
+            renamed = renamed,
         )
 
     fun enterMoveMode(channel: ChannelEntity, key: LiveKey) {
@@ -3385,6 +3399,8 @@ class LiveViewModel(
 
         /** How long a channel must stay tuned before it counts as watched — see [recordLiveHistory]. */
         const val HISTORY_DEBOUNCE_MS = 5_000L
+        /** Renamed channels one search can bring in; far more than anyone types a name for. */
+        const val MAX_RENAMED_MATCHES = 400
         /** The preview pane's video ceiling on a 2 GB TV (T17). */
         const val PREVIEW_MAX_HEIGHT = 720
         const val TAG = "OwnTVHome"
