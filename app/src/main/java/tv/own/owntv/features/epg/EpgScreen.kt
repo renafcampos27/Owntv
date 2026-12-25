@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
@@ -428,48 +429,69 @@ fun EpgScreen(
             .focusGroup()
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        // Header: back, title, browsed date and return to now.
-        GuideHeaderRow(false) {
+        // One line on a television, so the space goes to channels. A narrow screen or a large font
+        // would squeeze the search field, and gets the controls and the search below the title.
+        val fontScale = density.fontScale
+        val oneLine = guideContentWidthPx == 0 ||
+            with(density) { guideContentWidthPx.toDp() } >= GuideHeaderFixedWidth + GuideHeaderTextWidth * fontScale
+        val title: @Composable () -> Unit = {
             val backDescription = stringResource(CoreR.string.common_back)
             FocusableSurface(onClick = onBack, modifier = Modifier.size(44.dp).semantics { contentDescription = backDescription }, shape = RoundedCornerShape(14.dp), contentAlignment = Alignment.Center, surface = GlassSurface.CARDS) { _ ->
                 OwnTVIcon(OwnTVIcon.BACK, tint = colors.onSurface, modifier = Modifier.size(20.dp))
             }
-            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.screenTitle, color = colors.onSurface)
-            val formatHeaderDate = rememberBestDateFormatter("EEEdMMM")
-            if (state.now > 0) {
-                // The day being browsed: "now" on open; follows the cursor when D-padding left into
-                // the catch-up archive (windowStart would show the archive start — days in the past).
-                val headerDate = if (cursorTime > 0) cursorTime else liveNow
-                Text(
-                    stringResource(CoreR.string.guide_browse_time, formatHeaderDate(headerDate), rememberSystemTimeFormatter()(headerDate)),
-                    style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant,
-                )
-            }
-            // Jump the timeline back to the current time (useful after browsing the catch-up archive).
-            if (liveNow in state.windowStart..state.windowEnd) {
-                OwnTVButton(stringResource(CoreR.string.content_epg_jump_now), onClick = jumpToNow, icon = OwnTVIcon.HISTORY, style = OwnTVButtonStyle.SECONDARY)
-            }
-            Spacer(Modifier.weight(1f))
+            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.screenTitle, color = colors.onSurface, maxLines = 1)
         }
-        GuideHeaderRow(wrap = true, spacing = 8.dp) {
+        val search: @Composable (Modifier) -> Unit = { searchModifier ->
+            SearchBar(query = query, onQueryChange = vm::setQuery, placeholder = stringResource(CoreR.string.content_epg_search_hint), modifier = searchModifier)
+        }
+        val controls: @Composable () -> Unit = {
             if (state.channels.isNotEmpty()) {
-                OwnTVButton(stringResource(CoreR.string.guide_previous_day), onClick = { moveTime(-1, true) }, style = OwnTVButtonStyle.SECONDARY)
-                OwnTVButton(stringResource(CoreR.string.guide_next_day), onClick = { moveTime(1, true) }, style = OwnTVButtonStyle.SECONDARY)
+                // Earlier is on the left in every language, like the timeline below.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GuideDayButton(stringResource(CoreR.string.guide_previous_day), earlier = true) { moveTime(-1, true) }
+                        // Jump the timeline back to the current time (useful after browsing the catch-up archive).
+                        if (liveNow in state.windowStart..state.windowEnd) {
+                            OwnTVButton(stringResource(CoreR.string.setup_now), onClick = jumpToNow, style = OwnTVButtonStyle.SECONDARY)
+                        }
+                        GuideDayButton(stringResource(CoreR.string.guide_next_day), earlier = false) { moveTime(1, true) }
+                    }
+                }
             }
-            OwnTVButton(
-                stringResource(if (replayOnly) CoreR.string.guide_replay_only_on else CoreR.string.guide_replay_only_off),
-                onClick = vm::toggleReplayOnly,
-                modifier = Modifier.testTag(if (replayOnly) "owntv_epg_replay_only_on" else "owntv_epg_replay_only_off"),
-                icon = OwnTVIcon.HISTORY,
-                style = if (replayOnly) OwnTVButtonStyle.PRIMARY else OwnTVButtonStyle.SECONDARY,
-            )
             // Guide sort: A–Z / Provider / Live TV (mirrors Live) / Catch-up (archive first; hidden when none).
             val sortLabel = when {
                 sortGuide == SettingsRepository.GuideSort.CATCHUP && state.catchupCount == 0 -> guideSortLabel(SettingsRepository.GuideSort.LIVE_TV)
                 sortGuide == SettingsRepository.GuideSort.FAVORITES && state.favoriteCount == 0 -> guideSortLabel(SettingsRepository.GuideSort.LIVE_TV)
                 else -> guideSortLabel(sortGuide)
             }
-            OwnTVButton(stringResource(CoreR.string.content_epg_sort_button, sortLabel), onClick = vm::cycleGuideSort, icon = OwnTVIcon.SORT, style = OwnTVButtonStyle.SECONDARY)
+            val sortDescription = stringResource(CoreR.string.content_epg_sort_button, sortLabel)
+            OwnTVButton(sortLabel, onClick = vm::cycleGuideSort, modifier = Modifier.semantics { contentDescription = sortDescription },
+                icon = OwnTVIcon.SORT, style = OwnTVButtonStyle.SECONDARY)
+            val replayDescription = stringResource(if (replayOnly) CoreR.string.guide_replay_only_on else CoreR.string.guide_replay_only_off)
+            OwnTVButton(
+                stringResource(tv.own.owntv.R.string.guide_replay_only_short),
+                onClick = vm::toggleReplayOnly,
+                modifier = Modifier.testTag(if (replayOnly) "owntv_epg_replay_only_on" else "owntv_epg_replay_only_off")
+                    .semantics { contentDescription = replayDescription },
+                icon = OwnTVIcon.HISTORY,
+                style = if (replayOnly) OwnTVButtonStyle.PRIMARY else OwnTVButtonStyle.SECONDARY,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().onSizeChanged { guideContentWidthPx = it.width },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            title()
+            if (oneLine) {
+                search(Modifier.weight(1f))
+                controls()
+            }
+        }
+        if (!oneLine) {
+            Spacer(Modifier.height(6.dp))
+            GuideControlsFlow(controls)
+            Spacer(Modifier.height(6.dp))
+            search(Modifier.fillMaxWidth())
         }
         // Outcome of the last auto-match run (auto-applied count / how many need review). Dismissible.
         matchSummary?.let { summary ->
@@ -480,13 +502,6 @@ fun EpgScreen(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        SearchBar(
-            query = query,
-            onQueryChange = vm::setQuery,
-            placeholder = stringResource(CoreR.string.content_epg_search_hint),
-            modifier = Modifier.fillMaxWidth().onSizeChanged { guideContentWidthPx = it.width },
-        )
         Spacer(Modifier.height(8.dp))
 
         when {
@@ -511,7 +526,10 @@ fun EpgScreen(
             }
             else -> {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    GuideTimeAxis(state.windowStart, state.windowEnd, liveNow, guideChannelWidth, guideTimelineWidthPx, hScroll)
+                    // The day being browsed: "now" on open; follows the cursor when D-padding left into
+                    // the catch-up archive (windowStart would show the archive start — days in the past).
+                    val browsedDay = rememberBestDateFormatter("EEEdMMM")(if (cursorTime > 0) cursorTime else liveNow)
+                    GuideTimeAxis(browsedDay, state.windowStart, state.windowEnd, liveNow, guideChannelWidth, guideTimelineWidthPx, hScroll)
                     Spacer(Modifier.height(8.dp))
 
                     LazyColumn(modifier = Modifier.weight(1f).testTag("owntv_epg_ready"), state = rowListState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -942,7 +960,7 @@ private fun GuideChannelRow(
         FocusableSurface(
             onClick = onTune,
             onLongClick = onMatchEpg,
-            modifier = Modifier.width(channelWidth).height(GuideGridDefaults.RowHeight).padding(end = 6.dp)
+            modifier = Modifier.width(channelWidth).height(GuideGridDefaults.rowHeight()).padding(end = 6.dp)
                 .focusRequester(labelFR)
                 .then(if (labelFocus != null) Modifier.focusRequester(labelFocus) else Modifier)
                 // Physical by design: the guide is an LTR timeline, so the strip is always right.
@@ -987,7 +1005,7 @@ private fun GuideChannelRow(
         // the whole strip; OK enters CELL stage where Left/Right move the cursor and Up/Down jump rows.
         val rowSelected = stripFocused && !inCellMode
         Box(
-            modifier = Modifier.weight(1f).height(GuideGridDefaults.RowHeight)
+            modifier = Modifier.weight(1f).height(GuideGridDefaults.rowHeight())
                 .testTag(if (!rowState.loading && !rowState.failed && !programmes.isNullOrEmpty())
                     "owntv_epg_strip_ready_${channel.id}" else "owntv_epg_strip_pending_${channel.id}")
                 .focusRequester(stripFR)
@@ -1225,6 +1243,7 @@ private fun GuideAxisSpace(slots: Int, slotWidth: Dp) {
 /** Scroll observations stay here; moving the axis does not recompose the entire guide pane. */
 @Composable
 private fun GuideTimeAxis(
+    day: String,
     windowStart: Long, windowEnd: Long, liveNow: Long,
     channelWidth: Dp, timelineWidthPx: Int, hScroll: androidx.compose.foundation.ScrollState,
 ) {
@@ -1238,7 +1257,10 @@ private fun GuideTimeAxis(
         androidx.compose.runtime.derivedStateOf { visibleGuideSlots(slots, hScroll.value, timelineWidthPx, slotPx) }
     }
     Row {
-        Spacer(Modifier.width(channelWidth))
+        Text(
+            day, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content), color = colors.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(channelWidth).padding(start = 4.dp, end = 6.dp),
+        )
         Box(Modifier.horizontalScroll(hScroll)) {
             Row {
                 GuideAxisSpace(if (visibleSlots.isEmpty()) 0 else visibleSlots.first, slotWidth)
@@ -1273,15 +1295,27 @@ private fun GuideTimeAxis(
     }
 }
 
-/** Filters may wrap to preserve space in the TV guide; the title uses a single row. */
+/** The guide header without its text: back, day arrows, paddings, icons, gaps and a usable search field. */
+private val GuideHeaderFixedWidth = 460.dp
+/** Its labels at font scale 1. */
+private val GuideHeaderTextWidth = 310.dp
+
+@Composable
+private fun GuideDayButton(description: String, earlier: Boolean, onClick: () -> Unit) {
+    val colors = OwnTVTheme.colors
+    FocusableSurface(
+        onClick = onClick, modifier = Modifier.size(44.dp).semantics { contentDescription = description },
+        shape = RoundedCornerShape(50), unfocusedContainerColor = colors.surfaceContainerHigh,
+        contentAlignment = Alignment.Center, surface = GlassSurface.CARDS,
+    ) { focused ->
+        OwnTVIcon(OwnTVIcon.CHEVRON, tint = if (focused) colors.primary else colors.onSurface,
+            modifier = Modifier.size(20.dp).rotate(if (earlier) 180f else 0f))
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GuideHeaderRow(wrap: Boolean, spacing: androidx.compose.ui.unit.Dp = 12.dp, content: @Composable RowScope.() -> Unit) {
-    if (wrap) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing), content = content)
-    }
+private fun GuideControlsFlow(content: @Composable () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
 }

@@ -3977,15 +3977,6 @@ private fun SpineHeader() {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 7.dp),
         )
-        Text(
-            stringResource(CoreR.string.settings_spine_hint),
-            fontSize = 11.5.sp,
-            lineHeight = 17.sp,
-            color = colors.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 5.dp),
-        )
     }
 }
 

@@ -69,7 +69,14 @@ import tv.own.owntv.ui.theme.glass
 
 internal object GuideGridDefaults {
     val ChannelCol = 176.dp
-    val RowHeight = 64.dp
+
+    /** Just holds a two-line channel name, in the user's own font size. */
+    @Composable
+    fun rowHeight(): androidx.compose.ui.unit.Dp {
+        // One line first, then twice: Android enlarges big text less, so twice the sp is not two lines.
+        val line = with(androidx.compose.ui.platform.LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }
+        return (line * 2 + 8.dp).coerceAtLeast(48.dp)
+    }
     val PxPerMin = 4.dp
     const val SlotMin = 30
 }

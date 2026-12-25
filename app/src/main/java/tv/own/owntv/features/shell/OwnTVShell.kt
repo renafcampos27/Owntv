@@ -184,12 +184,18 @@ fun OwnTVShell(
     var showAvatarFilePicker by remember { mutableStateOf(false) }
     var showAvatarRemote by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
-    var playerMode by rememberSaveable { mutableStateOf(PlayerMode.NONE) }
+    // These three describe a running session. A process Android closed in the background left none behind,
+    // so the next one must start afresh and open the startup channel.
+    var playerMode by rememberSaveable(saver = sameProcessSaver(PlayerMode.NONE, PlayerMode::name, PlayerMode::valueOf)) {
+        mutableStateOf(PlayerMode.NONE)
+    }
     // Deep-link: the Guide's "Add EPG" button switches to Settings and opens EPG Sources → add.
     var openEpgAdd by remember { mutableStateOf(false) }
     // One-shot: set when leaving the player so the returning browse screen re-focuses the item you played.
     var restoreFocus by remember { mutableStateOf(false) }
-    var startupBrowseHandled by rememberSaveable { mutableStateOf(false) }
+    var startupBrowseHandled by rememberSaveable(saver = sameProcessSaver(false, Boolean::toString, String::toBooleanStrict)) {
+        mutableStateOf(false)
+    }
     var startupFocusRevision by remember { mutableStateOf<Long?>(null) }
     val liveFocusPending = restoreFocus || startupFocusRevision != null
     var restoreTrendingSearchFocus by remember { mutableStateOf(false) }
@@ -354,7 +360,9 @@ fun OwnTVShell(
         liveVm.timeshiftOffsetSec.map { it != null }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(false)
     // Which section armed the current fullscreen stream — picks whose channel list CH+/CH- step through.
-    var zapSource by rememberSaveable { mutableStateOf<MainSection?>(null) }
+    var zapSource by rememberSaveable(
+        saver = sameProcessSaver<MainSection?>(null, { it?.name.orEmpty() }, { name -> MainSection.entries.firstOrNull { it.name == name } }),
+    ) { mutableStateOf<MainSection?>(null) }
     val playingChannel by liveVm.playingChannel.collectAsStateWithLifecycle()
     val usesLiveRenderer = zapSource == MainSection.LIVE_TV && !catchupActive &&
         (!timeshifted || localTimeshift)

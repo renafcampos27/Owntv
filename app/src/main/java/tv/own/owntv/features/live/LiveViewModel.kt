@@ -2485,7 +2485,7 @@ class LiveViewModel(
         engineLog("choice tuneId=$tuneId channelId=${requestedChannel.id} timeMs=${android.os.SystemClock.elapsedRealtime()}")
         channelRecoveryJob = liveTuner.launch {
             tuneSelection.check(tuneId)
-            val original = channelDao.getById(requestedChannel.id) ?: return@launch
+            val original = channelDao.getById(requestedChannel.id) ?: return@launch reportUnavailable(tuneId)
             tuneSelection.check(tuneId)
             val policy = customize.observe(ctx.first { it.profileId >= 0 }.profileId, MediaType.LIVE).first()
             val manualFormat = (format ?: liveTuner.temporaryFormat(original))
@@ -2494,9 +2494,9 @@ class LiveViewModel(
                 liveTuner.automaticFormatsEnabled(original, getSource(original.sourceId))
             val channel = if (!skipInitial && policy.prioritizeChannelVersions && !explicitVersion && manualFormat == null &&
                 !quickFormatReturn && !liveTuner.hasReopenRetry(original))
-                channelVersions(original).firstOrNull() ?: return@launch else original
+                channelVersions(original).firstOrNull() ?: return@launch reportUnavailable(tuneId) else original
             tuneSelection.check(tuneId)
-            if (!isVisibleToActiveProfile(channel)) return@launch
+            if (!isVisibleToActiveProfile(channel)) return@launch reportUnavailable(tuneId)
             val retryAfterRefusal = liveTuner.hasReopenRetry(channel)
             _playingChannel.value = channel
             closeLocalTimeshift()
@@ -2631,6 +2631,13 @@ class LiveViewModel(
         }.also { job ->
             if (forceExo) job.invokeOnCompletion { _startupExoSelection.compareAndSet(tuneId, null) }
         }
+    }
+
+    /** The channel is gone, or hidden from this profile: leave the player instead of loading for ever. */
+    private fun reportUnavailable(tuneId: Long) {
+        if (!tuneSelection.owns(tuneId)) return
+        _failedLiveTuneId.value = tuneId
+        android.widget.Toast.makeText(appContext, tv.own.owntv.R.string.channel_recovery_failed, android.widget.Toast.LENGTH_LONG).show()
     }
 
     private suspend fun tuneChannel(
@@ -3182,6 +3189,11 @@ class LiveViewModel(
                 favoriteDao.add(FavoriteEntity(profileId = pid, mediaType = MediaType.LIVE, itemId = channel.id))
             }
         }
+    }
+
+    /** Moving focus in the list stops only the pane; a channel already opening full screen is not its to stop. */
+    fun stopBrowsePreview() {
+        if (!fullscreenTuneRequested && !liveOnExo.value) stopPreview()
     }
 
     fun stopPreview() {
