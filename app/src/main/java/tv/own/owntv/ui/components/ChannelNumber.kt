@@ -16,9 +16,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.own.owntv.ui.theme.TabularDigits
 
-/** Width of the channel-number strip. Fits four digits at [MaterialTheme.typography.bodyMedium]. */
-private val NumberColumnWidth = 44.dp
-
 /** Digits the strip must hold for [numbers]; never under three, so short lists keep a steady strip. */
 internal fun channelNumberDigits(numbers: Sequence<Int?>): Int =
     maxOf(3, numbers.maxOfOrNull { it?.toString()?.length ?: 0 } ?: 0)
@@ -46,7 +43,7 @@ fun channelNumberWidth(digits: Int): Dp {
  * Callers gate visibility themselves (Settings → "Channel numbers"); this draws whenever composed.
  */
 @Composable
-fun ChannelNumberColumn(number: Int?, color: Color, modifier: Modifier = Modifier, width: Dp = NumberColumnWidth) {
+fun ChannelNumberColumn(number: Int?, color: Color, modifier: Modifier = Modifier, width: Dp) {
     Box(modifier.width(width), contentAlignment = Alignment.CenterEnd) {
         if (number != null) {
             Text(

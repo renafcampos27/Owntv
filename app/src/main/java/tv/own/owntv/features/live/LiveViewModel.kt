@@ -501,6 +501,8 @@ class LiveViewModel(
 
     override fun onCleared() {
         disposeLocalTimeshift(retain = false)
+        player.onArchiveStopped = null
+        player.onArchiveSeek = null
         liveTuner.stop()
         super.onCleared()
     }
@@ -875,7 +877,8 @@ class LiveViewModel(
      */
     val channelArchiveNowNext: StateFlow<Pair<Long?, EpgNowNext?>> = combine(
         _previewChannel,
-        watchingWallMs.map { ms -> ms?.let { it / 60_000L } }.distinctUntilChanged(),
+        // The minutes before the programme belong to its margin, not to a choice of the one before it.
+        watchingWallMs.map { ms -> ms?.let { maxOf(it, playingCatchupProgramme?.startMs ?: it) / 60_000L } }.distinctUntilChanged(),
         epgRefresh,
         settings.epgOffsetMinutes,
     ) { ch, minute, _, offset -> (ch to minute) to offset }
@@ -1659,6 +1662,7 @@ class LiveViewModel(
     val requestedLiveFormat = liveTuner.requestedFormat
     val liveInitialFormat = settings.liveInitialFormat.stateIn(viewModelScope, SharingStarted.Eagerly, LiveInitialFormat.DEFAULT)
     val silentFormatOpening = liveTuner.silentFormatOpening
+    val tryingFormats = liveTuner.tryingFormats
 
     private val exhaustedPlaybackVersions = mutableSetOf<Long>()
     private val _alternativeVersionNotice = MutableStateFlow<Long?>(null)
@@ -1691,6 +1695,9 @@ class LiveViewModel(
         playChannel(channel, explicitVersion = selection?.explicitVersion == true, forceExo = selection?.forceExo == true,
             format = format, immediateFormatSwitch = format != currentFormat)
     }
+    /** Repeating only the format that just failed could never reach the one that works. */
+    fun retryLive(channel: ChannelEntity) =
+        chooseLiveFormat(channel, liveTuner.temporaryFormat(channel) ?: tv.own.owntv.core.settings.ChannelStreamFormat.AUTO)
     internal fun hasReopenRetry(channel: ChannelEntity): Boolean = liveTuner.hasReopenRetry(channel)
     val zapChannels: StateFlow<List<ChannelEntity>> = zapList.channels
     val zapListTitle: StateFlow<String?> = zapList.title
@@ -1843,6 +1850,9 @@ class LiveViewModel(
             }
         }
         viewModelScope.launch { player.archiveEnded.collect { continueAfterCatchup() } }
+        player.onArchiveStopped = ::continueArchive
+        player.onArchiveSeek = ::seekArchive
+        viewModelScope.launch { player.error.collect { if (it != null) onArchiveError(it) } }
         if (tv.own.owntv.core.player.PlayerBudget.of(appContext).lowSpec) {
             viewModelScope.launch {
                 liveOnExo.collect { fullScreen -> previewEngine.setMaxVideoHeight(if (fullScreen) null else PREVIEW_MAX_HEIGHT) }
@@ -2905,14 +2915,102 @@ class LiveViewModel(
      *  whenever the picture is not a fixed catch-up programme. */
     private var playingCatchupProgramme: tv.own.owntv.core.database.entity.EpgProgrammeEntity? = null
 
-    /** Replay a past programme from the channel's archive (seekable, like the Guide's "Watch from start"). */
-    fun playCatchupProgramme(ch: ChannelEntity, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity, expected: CatchupOwner? = null) {
+    /** How far into the archive on screen the viewer has got. Null when no archive is. */
+    private var archiveTrail: ArchiveContinuation.Trail? = null
+    private var archiveContinueJob: Job? = null
+    private val _archiveSpan = MutableStateFlow<tv.own.owntv.player.ArchiveSpan?>(null)
+    /** Where the request on screen sits in the programme being replayed; null when nothing is. */
+    val archiveSpan: StateFlow<tv.own.owntv.player.ArchiveSpan?> = _archiveSpan.asStateFlow()
+    /** The archive being carried on is one plain file, so its rest is asked for as one straight away. */
+    private var archiveRaw = false
+
+    /**
+     * Replay a past programme from the channel's archive (seekable, like the Guide's "Watch from start").
+     * [resume] is the viewer's answer when it was already given: carry on (true) or start over (false);
+     * null asks, when there is a place to carry on from.
+     */
+    fun playCatchupProgramme(ch: ChannelEntity, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity, expected: CatchupOwner? = null, resume: Boolean? = null) {
+        if (expected != null && (!acceptsCatchup(expected) || expected.channelId != ch.id || expected.sourceId != ch.sourceId)) return
+        val owner = catchupOwner(ch)
+        _replayPrompt.value = null
+        archiveContinueJob?.cancel()
+        archiveContinueJob = viewModelScope.launch {
+            val leftAt = replayPositions.find(owner.profileId, ch.id, programme.startMs)
+            checkCatchup(owner)
+            if (leftAt == null || resume == false) openCatchup(ch, programme, owner)
+            else if (resume == true) openCatchup(ch, programme, owner, ArchiveContinuation.Trail(leftAt), leftAt)
+            else _replayPrompt.value = ReplayPrompt.Resume(ch.name, programme.title, leftAt - programme.startMs,
+                resume = { if (acceptsCatchup(owner)) openCatchup(ch, programme, owner, ArchiveContinuation.Trail(leftAt), leftAt) },
+                restart = { if (acceptsCatchup(owner)) openCatchup(ch, programme, owner) })
+        }
+    }
+
+    private val replayPositions by lazy { tv.own.owntv.features.epg.ReplayPositionStore(appContext) }
+    private var replayPositionJob: Job? = null
+    private val _replayPrompt = MutableStateFlow<ReplayPrompt?>(null)
+    /** A question about a replay waiting for the viewer: carry on or start over, or what to do at its end. */
+    internal val replayPrompt: StateFlow<ReplayPrompt?> = _replayPrompt.asStateFlow()
+    internal fun dismissReplayPrompt() { _replayPrompt.value = null }
+
+    /** Remembers how far the programme on screen has got, for as long as it is the one on screen. */
+    private fun followReplayPosition(owner: CatchupOwner, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity) {
+        replayPositionJob?.cancel()
+        replayPositionJob = viewModelScope.launch {
+            while (true) {
+                delay(REPLAY_POSITION_EVERY_MS)
+                if (playingCatchupProgramme != programme || !acceptsCatchup(owner)) return@launch
+                val at = timeshift.instantAt(player.position.value) ?: continue
+                if (player.isPlaying.value && player.archiveShown)
+                    replayPositions.record(owner.profileId, owner.channelId, programme.startMs, programme.stopMs, at)
+            }
+        }
+    }
+
+    /** The viewer asked not to roll into what follows the programme on screen. */
+    private var stopsAfterProgramme = false
+    fun stayWithProgramme() { stopsAfterProgramme = true }
+
+    val autoPlayNextProgramme: StateFlow<Boolean> = settings.autoPlayNext.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    /** The programme before or after the one on screen, whichever that is by the replayed clock. */
+    fun stepProgramme(forward: Boolean) {
+        val ch = _previewChannel.value ?: return
+        val playing = playingCatchupProgramme ?: return
+        val at = timeshift.instantAt(player.position.value) ?: playing.startMs
+        val owner = catchupOwner(ch)
+        archiveContinueJob?.cancel()
+        archiveContinueJob = viewModelScope.launch {
+            suspend fun onAir(ms: Long) = epgReader.programmeAt(ch, ms, custom.value, settings.epgOffsetMinutes.first())
+            // Its leading margin still belongs to the programme that was chosen.
+            val showing = if (at < playing.stopMs) playing else onAir(at) ?: playing
+            val target = onAir(if (forward) showing.stopMs else showing.startMs - 60_000L)
+            checkCatchup(owner)
+            when {
+                forward && (target == null || target.startMs <= showing.startMs || target.startMs > System.currentTimeMillis()) -> goToLive()
+                target == null || (!forward && target.startMs >= showing.startMs) -> Unit
+                // Already inside its margin: opening it with the margin again would go backwards.
+                forward && at >= target.startMs - tv.own.owntv.core.epg.ArchiveWindow.LEAD_MS -> openCatchup(ch, target, owner, resumeAtMs = maxOf(at, target.startMs))
+                else -> openCatchup(ch, target, owner)
+            }
+        }
+    }
+
+    /** [trail] and [resumeAtMs] carry a replay on from where its archive stopped. */
+    private fun openCatchup(
+        ch: ChannelEntity, programme: tv.own.owntv.core.database.entity.EpgProgrammeEntity, expected: CatchupOwner?,
+        trail: ArchiveContinuation.Trail? = null, resumeAtMs: Long? = null, raw: Boolean = false, startPaused: Boolean = false,
+        quickSkip: Boolean = false,
+    ) {
         if (expected != null && (!acceptsCatchup(expected) || expected.channelId != ch.id || expected.sourceId != ch.sourceId)) return
         cancelChannelRecovery()
         val owner = catchupOwner(ch)
         fullscreenTuneRequested = true
-        clearTimeshift()
-        prepareCatchupFailure(ch) { playCatchupProgramme(ch, programme, it) }
+        // What is on screen stays until its replacement has an address: clearing it here took the
+        // picture away from a programme that was still playing when the new one could not be opened.
+        timeshift.cancelPendingLoad()
+        archiveContinueJob?.cancel()
+        if (trail == null) stopsAfterProgramme = false
+        prepareCatchupFailure(ch) { openCatchup(ch, programme, it) }
         liveTuner.launch {
             try {
                 val pid = owner.profileId.takeIf { it >= 0 } ?: return@launch
@@ -2924,7 +3022,7 @@ class LiveViewModel(
                     reportCatchupFailure()
                     return@launch
                 }
-                val archive = archiveUrls.resolveProgramme(ch, programme) ?: run {
+                val archive = archiveUrls.resolveProgramme(ch, programme, resumeAtMs, raw) ?: run {
                     checkCatchup(owner)
                     reportCatchupFailure()
                     return@launch
@@ -2946,12 +3044,16 @@ class LiveViewModel(
                 // needed when the HUD's engine toggle can't get a catch-up programme playing.
                 Log.i(ENGINE_TAG, "catch-up '${ch.name}' prog='${programme.title}' -> ${tv.own.owntv.core.network.HttpClient.redactUrl(url)}")
                 _previewChannel.value = ch
-                clearTimeshift()                 // a fixed programme replaces any live rewind in progress
                 // isLive=false → seekable archive; isArchive → mid-GOP tolerant (hardware first, software rescue).
                 closeLocalTimeshift()
                 checkCatchup(owner)
+                clearTimeshift()                 // a fixed programme replaces any live rewind in progress
+                val seenUntil = trail?.takeIf { resumeAtMs != null }
+                    ?.let { it.reachedMs - ARCHIVE_SEEN_AGAIN_MS - (archive.displayStartMs ?: programme.startMs) }?.coerceAtLeast(0) ?: 0L
                 player.play(url, title = ch.name, subtitle = programme.title, logoUrl = ch.displayLogoUrl,
-                    isLive = false, isArchive = true, startPaused = liveTuner.archiveStartPaused, userAgent = source?.userAgent,
+                    // Segments can be entered anywhere; a plain file has to skip what was seen as it arrives.
+                    startPositionMs = if (raw) 0L else seenUntil,
+                    isLive = false, isArchive = true, startPaused = startPaused || liveTuner.archiveStartPaused, userAgent = source?.userAgent,
                     httpHeaders = StreamHeaders.forSource(source, ch.httpHeaders),
                     contentKey = tv.own.owntv.core.player.catchupPinKey(ch), reconnectProvider = archive.reconnect,
                     manifestType = archive.manifestTypes[url], archiveAlternatives = archive.alternatives,
@@ -2962,7 +3064,15 @@ class LiveViewModel(
                 // The picture is this programme's own airtime, not the present — drive the "watching" clock
                 // from its start, exactly as the rewind path does from the archive's start. The offset stays
                 // null: a fixed programme is not the live rewind, so the HUD keeps its VOD chrome.
-                timeshift.followArchiveFrom(archive.displayStartMs ?: programme.startMs)
+                val startsAt = archive.displayStartMs ?: programme.startMs
+                timeshift.followArchiveFrom(startsAt)
+                if (archive.reconnect == null) { // a portal's archive is one whole programme
+                    archiveTrail = trail ?: ArchiveContinuation.Trail(startsAt)
+                    val whole = tv.own.owntv.core.epg.ArchiveWindow.forProgramme(programme.startMs, programme.stopMs, System.currentTimeMillis())
+                    _archiveSpan.value = tv.own.owntv.player.ArchiveSpan(startsAt - whole.first, whole.last - whole.first)
+                }
+                if (seenUntil > 0) player.skipSeenArchive(seenUntil, patient = !quickSkip)
+                followReplayPosition(owner, programme)
                 // Watching a programme from a channel's archive is watching that channel — the external
                 // catch-up path above has always recorded it, and this one silently did not, so the channel
                 // never reached History or Recently watched when catch-up played in-app.
@@ -2978,6 +3088,116 @@ class LiveViewModel(
     }
 
     /**
+     * The archive on screen stopped — cut by the provider, or played out. Ask for what follows, so a
+     * replay goes on as if nothing had happened: the rest of the programme, then the next one, then
+     * live. See [ArchiveContinuation]. False when what is playing is not an archive of this screen's.
+     */
+    private fun continueArchive(stop: OwnTVPlayer.ArchiveStop): Boolean {
+        val ch = _previewChannel.value ?: return false
+        val programme = playingCatchupProgramme // null while rewinding a channel
+        val before = archiveTrail ?: return false
+        if (_localTimeshift.value || _catchupActive.value != (programme != null)) return false
+        val trail = before.stoppedAt(timeshift.instantAt(stop.positionMs))
+            .let { if (stop.requested) it.copy(failures = 0) else it }
+        archiveTrail = trail
+        archiveRaw = stop.raw
+        val owner = catchupOwner(ch)
+        archiveContinueJob?.cancel()
+        archiveContinueJob = viewModelScope.launch {
+            try {
+                delay(trail.failures * ARCHIVE_RETRY_DELAY_MS)
+                checkCatchup(owner)
+                val autoNext = settings.autoPlayNext.first() && !stopsAfterProgramme
+                if (archiveTrail !== trail) return@launch // something else was picked meanwhile
+                when (val next = ArchiveContinuation.decide(trail, programme?.stopMs, autoNext, System.currentTimeMillis())) {
+                    ArchiveContinuation.Next.Live -> goToLive()
+                    ArchiveContinuation.Next.Stop -> endReplay(ch, programme?.stopMs ?: trail.reachedMs)
+                    ArchiveContinuation.Next.GiveUp ->
+                        if (trail.started) player.failArchive() else { player.finishArchive(); reportCatchupFailure() }
+                    is ArchiveContinuation.Next.Resume -> if (programme == null) {
+                        timeshift.beginAtInstant(ch, next.atMs)
+                    } else {
+                        val showing = if (trail.reachedMs < programme.stopMs) programme
+                            else epgReader.programmeAt(ch, trail.reachedMs, custom.value, settings.epgOffsetMinutes.first())
+                        checkCatchup(owner)
+                        if (archiveTrail !== trail) return@launch
+                        if (showing == null) endReplay(ch, programme.stopMs) // the guide ends here
+                        else openCatchup(ch, showing, owner, trail, next.atMs, stop.raw, stop.paused)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                checkCatchup(owner)
+                player.failArchive()
+            }
+        }
+        return true
+    }
+
+    /** Nothing follows by itself: say so, with what can be done, instead of leaving the last picture frozen. */
+    private suspend fun endReplay(ch: ChannelEntity, endedMs: Long) {
+        val next = epgReader.programmeAt(ch, endedMs, custom.value, settings.epgOffsetMinutes.first())
+            ?.takeIf { it.startMs <= System.currentTimeMillis() }
+        player.finishArchive()
+        val owner = catchupOwner(ch)
+        _replayPrompt.value = ReplayPrompt.Ended(ch.name, next?.title,
+            next = { if (next != null && acceptsCatchup(owner)) openCatchup(ch, next, owner) },
+            live = { if (acceptsCatchup(owner)) goToLive() })
+    }
+
+    /**
+     * An archive request that failed before showing anything. The first one says the recording is not
+     * there, which is said in those words, with the ways out; a later one is retried like any other stop.
+     */
+    private fun onArchiveError(failure: tv.own.owntv.player.PlaybackFailure) {
+        val trail = archiveTrail ?: return
+        if (_localTimeshift.value || failure == tv.own.owntv.player.PlaybackFailure.NoInternet || player.archiveShown) return
+        if (!trail.started) {
+            archiveContinueJob?.cancel()
+            archiveTrail = null
+            player.finishArchive()
+            reportCatchupFailure()
+        } else if (trail.failures < ArchiveContinuation.MAX_FAILURES) {
+            player.awaitArchive()
+            if (!continueArchive(OwnTVPlayer.ArchiveStop(0L, archiveRaw, requested = false, paused = false))) player.failArchive()
+        }
+    }
+
+    /** Fast forward or rewind in a replay whose server only sends it from the start: ask for that moment. */
+    private fun seekArchive(positionMs: Long, fromMs: Long): Boolean {
+        val ch = _previewChannel.value ?: return false
+        if (_localTimeshift.value) return false
+        val programme = playingCatchupProgramme ?: return seekRewind(ch, positionMs, fromMs)
+        if (_archiveSpan.value == null) return false
+        val now = System.currentTimeMillis()
+        val wanted = timeshift.instantAt(positionMs) ?: return false
+        if (wanted >= now - ArchiveContinuation.LIVE_EDGE_MS) { goToLive(); return true }
+        val whole = tv.own.owntv.core.epg.ArchiveWindow.forProgramme(programme.startMs, programme.stopMs, now)
+        val target = wanted.coerceIn(whole.first, whole.last - 10_000)
+        // Archives are asked for by the minute. A step forward that stays inside the minute on screen
+        // would be answered from the start of that minute, which lies behind the viewer.
+        if (!ArchiveContinuation.worthAsking(timeshift.instantAt(fromMs), wanted, target)) return false
+        openCatchup(ch, programme, catchupOwner(ch), ArchiveContinuation.Trail(target, started = true), target,
+            raw = true, startPaused = !player.playbackRequested.value, quickSkip = true)
+        return true
+    }
+
+    /** The same for a channel being rewound: no programme to stay inside, only what the archive keeps. */
+    private fun seekRewind(ch: ChannelEntity, positionMs: Long, fromMs: Long): Boolean {
+        if (!timeshift.isRewound) return false
+        val now = System.currentTimeMillis()
+        val wanted = timeshift.instantAt(positionMs) ?: return false
+        if (wanted >= now - tv.own.owntv.core.live.CatchupJumps.MIN_OFFSET_SEC * 1000L) { goToLive(); return true }
+        val target = wanted.coerceAtLeast(now - timeshift.windowSec(ch) * 1000L + 60_000L)
+        if (!ArchiveContinuation.worthAsking(timeshift.instantAt(fromMs), wanted, target)) return false
+        archiveContinueJob?.cancel()
+        archiveTrail = null
+        jumpBackTo(target, catchupOwner(ch))
+        return true
+    }
+
+    /**
      * A catch-up programme played to its end and auto-play is on ("Auto-play next" in Settings, the
      * same switch that carries a series from one episode to the next). Continue down the guide instead
      * of leaving the black screen a finished archive used to leave.
@@ -2985,6 +3205,9 @@ class LiveViewModel(
      * The player raises [OwnTVPlayer.archiveEnded] because it cannot know what "next" is — that lives
      * in the guide. [CatchupContinue] decides between the next programme, the live stream and stopping;
      * everything here is the lookup.
+     *
+     * Only for portals, whose archives are whole programmes; every other source goes on through
+     * [continueArchive].
      *
      * Guarded on [_catchupActive] rather than on the remembered programme: that flag is the app's one
      * answer to "is a fixed archive programme on screen", and it is already cleared by every path that
@@ -2997,11 +3220,11 @@ class LiveViewModel(
         val owner = catchupOwner(ch)
         viewModelScope.launch {
             try {
-                val next = epgReader.programmeAfter(ch, ended.stopMs, custom.value, settings.epgOffsetMinutes.first())
+                val next = epgReader.programmeAt(ch, ended.stopMs, custom.value, settings.epgOffsetMinutes.first())
                 checkCatchup(owner)
                 if (!_catchupActive.value || playingCatchupProgramme != ended) return@launch
                 when (CatchupContinue.decide(next?.startMs, next?.stopMs, System.currentTimeMillis())) {
-                    is CatchupContinue.Next.Programme -> next?.let { playCatchupProgramme(ch, it) }
+                    is CatchupContinue.Next.Programme -> next?.let { openCatchup(ch, it, null) }
                     CatchupContinue.Next.Live -> {
                         _catchupActive.value = false
                         ensurePlaying(ch)
@@ -3088,10 +3311,19 @@ class LiveViewModel(
     fun scrubLive(deltaSec: Int) {
         if (_localTimeshift.value) { previewEngine.seekLiveBy(-deltaSec * 1000L); return }
         val ch = _previewChannel.value ?: return
+        // With an archive already on screen the step is made inside it, as in a replay. Asking the
+        // provider again for every press began each time on a whole minute: one press back went back
+        // most of a minute, and one press forward went back to the start of the minute it was in.
+        if (timeshift.isRewound && timeshift.instantAt(player.position.value) != null && player.archiveSeeksAddUp) {
+            player.seekBy(-deltaSec * 1000L)
+            return
+        }
         val targetOffset = ((timeshift.offsetSec.value ?: 0) + deltaSec).coerceIn(0, timeshift.windowSec(ch))
         val targetMs = System.currentTimeMillis() - targetOffset * 1000L
         cancelChannelRecovery()
         fullscreenTuneRequested = true
+        archiveContinueJob?.cancel()
+        archiveTrail = null
         prepareCatchupFailure(ch) { jumpBackTo(targetMs, it) }
         timeshift.scrub(ch, deltaSec)
     }
@@ -3102,6 +3334,10 @@ class LiveViewModel(
         replayEvidenceJob?.cancel()
         replayEvidenceJob = null
         timeshift.clear()
+        archiveContinueJob?.cancel()
+        replayPositionJob?.cancel()
+        archiveTrail = null
+        _archiveSpan.value = null
         _catchupActive.value = false
         playingCatchupProgramme = null
     }
@@ -3140,7 +3376,7 @@ class LiveViewModel(
         val tz = withContext(Dispatchers.IO) { settings.resolveCatchupTimeZone() }
         val (archive, source) = withContext(Dispatchers.IO) {
             val source = sourceDao.getById(ch.sourceId) ?: return@withContext null
-            archiveUrls.resolveTimeshift(ch, source, startMs, offsetSec, tz)?.let { it to source }
+            archiveUrls.resolveTimeshift(ch, source, startMs, offsetSec, tz, preferRaw = archiveTrail != null && archiveRaw)?.let { it to source }
         } ?: run {
             checkCatchup(owner)
             return null
@@ -3177,7 +3413,16 @@ class LiveViewModel(
             sourceId = ch.sourceId,
         )
         recordLiveHistory(ch, owner.profileId, immediate = true)
-        return archive.displayStartMs ?: startMs
+        val startsAt = archive.displayStartMs ?: startMs
+        val carriedOn = archiveTrail
+        if (archive.reconnect != null) archiveTrail = null
+        else if (carriedOn == null) {
+            archiveTrail = ArchiveContinuation.Trail(startsAt)
+            // The archive begins on a whole minute and the moment asked for lies somewhere inside it.
+            if (startMs - startsAt >= ARCHIVE_SEEN_AGAIN_MS) player.skipSeenArchive(startMs - startsAt, patient = false)
+        }
+        else player.skipSeenArchive(carriedOn.reachedMs - ARCHIVE_SEEN_AGAIN_MS - startsAt)
+        return startsAt
     }
 
     fun toggleFavorite(channel: ChannelEntity) {
@@ -3407,6 +3652,9 @@ class LiveViewModel(
         ) else liveCountFlow(key, c.profileId, c.sourceIds, cs.hiddenCats, channelDao, customCategoryDao)
 
     private companion object {
+        const val ARCHIVE_RETRY_DELAY_MS = 2_000L
+        const val ARCHIVE_SEEN_AGAIN_MS = 2_000L
+        const val REPLAY_POSITION_EVERY_MS = 10_000L
         const val ENGINE_TAG = "LiveEngine"
 
         /** How long a channel must stay tuned before it counts as watched — see [recordLiveHistory]. */

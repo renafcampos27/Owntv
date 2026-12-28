@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,14 +100,14 @@ private fun ChooserCard(
     val colors = OwnTVTheme.colors
     FocusableSurface(
         onClick = onClick,
-        modifier = modifier.size(width = 224.dp, height = 174.dp),
+        modifier = modifier.width(244.dp).heightIn(min = 204.dp),
         shape = RoundedCornerShape(22.dp),
         focusedContainerColor = colors.surfaceContainerHighest,
         unfocusedContainerColor = colors.surfaceContainerHigh,
         contentAlignment = Alignment.Center,
         surface = GlassSurface.CARDS,
     ) { focused ->
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(colors.primaryContainer),
                 contentAlignment = Alignment.Center,

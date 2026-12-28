@@ -313,14 +313,6 @@ fun OwnTVShell(
     val catchupActive by liveVm.catchupActive.collectAsStateWithLifecycle()
     val catchupContext by liveVm.catchupContext.collectAsStateWithLifecycle()
     val catchupFailure by liveVm.catchupFailure.collectAsStateWithLifecycle()
-    catchupFailure?.let { failure ->
-        tv.own.owntv.features.live.CatchupFailureDialog(
-            channelName = failure.channelName,
-            onRetry = { liveVm.dismissCatchupFailure(); failure.retry() },
-            onLive = { liveVm.dismissCatchupFailure(); failure.live() },
-            onDismiss = liveVm::dismissCatchupFailure,
-        )
-    }
     LaunchedEffect(catchupContext) {
         if (catchupFailure?.let { !liveVm.acceptsCatchup(it.owner) } == true) liveVm.dismissCatchupFailure()
     }
@@ -351,6 +343,7 @@ fun OwnTVShell(
     // just the on/off fact, which changes when the user enters or leaves the rewind and no oftener.
     val timeshiftOffsetState = liveVm.timeshiftOffsetSec.collectAsStateWithLifecycle()
     val watchingWallState = liveVm.watchingWallMs.collectAsStateWithLifecycle()
+    val archiveSpan by liveVm.archiveSpan.collectAsStateWithLifecycle()
     // No history query for a timeline that is not being displayed.
     val timelineProgrammes = if (playerMode == PlayerMode.FULLSCREEN && canRewindLive && !localTimeshift) {
         val programmes by liveVm.timelineProgrammes.collectAsStateWithLifecycle()
@@ -720,6 +713,27 @@ fun OwnTVShell(
             requestShellFocus(sidebarFocus)
         }
         Unit
+    }
+    catchupFailure?.let { failure ->
+        tv.own.owntv.features.live.CatchupFailureDialog(
+            channelName = failure.channelName,
+            onRetry = { liveVm.dismissCatchupFailure(); failure.retry() },
+            onLive = { liveVm.dismissCatchupFailure(); failure.live() },
+            onDismiss = {
+                liveVm.dismissCatchupFailure()
+                // Nothing behind the message: closing it would leave a black screen to find a way out of.
+                if (playerMode == PlayerMode.FULLSCREEN && catchupActive && player.playbackRequested.value &&
+                    !player.isPlaying.value && !player.buffering.value) exitPlayer()
+            },
+        )
+    }
+    val replayPrompt by liveVm.replayPrompt.collectAsStateWithLifecycle()
+    replayPrompt?.let { prompt ->
+        tv.own.owntv.features.live.ReplayPromptDialog(prompt, onDone = liveVm::dismissReplayPrompt, onDismiss = {
+            liveVm.dismissReplayPrompt()
+            // Asked before anything opened, or after it all ended: behind it there is no picture to go back to.
+            if (playerMode == PlayerMode.FULLSCREEN && !liveOnExo && !player.isPlaying.value && player.playbackRequested.value) exitPlayer()
+        })
     }
     val failedLiveTuneId by liveVm.failedLiveTuneId.collectAsStateWithLifecycle()
     LaunchedEffect(failedLiveTuneId, playerMode) {
@@ -1358,9 +1372,9 @@ fun OwnTVShell(
                                 // don't mount the fullscreen player over it.
                                 if (playerMode != PlayerMode.MINI && !liveVm.externalPlayerOn.value) playerMode = PlayerMode.FULLSCREEN
                             },
-                            onPlayCatchup = { ch, prog, owner ->
+                            onPlayCatchup = { ch, prog, owner, resume ->
                                 restoreFocus = false
-                                liveVm.playCatchupProgramme(ch, prog, owner)
+                                liveVm.playCatchupProgramme(ch, prog, owner, resume)
                                 zapSource = MainSection.LIVE_TV
                                 homeVm.stopPreview()
                                 if (playerMode != PlayerMode.MINI) playerMode = PlayerMode.FULLSCREEN
@@ -1548,6 +1562,9 @@ fun OwnTVShell(
                     openingChannel = if (isTunedLive) liveVm.playingChannel else null,
                     requestedLiveFormat = if (isTunedLive) liveVm.requestedLiveFormat else null,
                     silentFormatOpening = if (isTunedLive) liveVm.silentFormatOpening else null,
+                    tryingFormats = if (isTunedLive) liveVm.tryingFormats else null,
+                    onRetryLive = formatChannel?.takeIf { it.id == playingChannel?.id && it.sourceId == playingChannel?.sourceId }
+                        ?.let { channel -> { liveVm.retryLive(channel) } },
                     onChooseLiveFormat = formatChannel?.takeIf { it.id == playingChannel?.id && it.sourceId == playingChannel?.sourceId }?.let { channel ->
                         { format -> liveVm.chooseLiveFormat(channel, format) }
                     },
@@ -1585,6 +1602,25 @@ fun OwnTVShell(
                     // Non-null only while an archive is on screen, so movies, episodes and live TV get
                     // the single real clock and catch-up gets the pair.
                     watchingWallMs = { watchingWallState.value },
+                    archiveSpan = archiveSpan.takeIf { catchupActive },
+                    replay = if (catchupActive && !localCopyPlayback) {
+                        val replayEpg by liveVm.channelArchiveNowNext.collectAsStateWithLifecycle()
+                        val autoNext by liveVm.autoPlayNextProgramme.collectAsStateWithLifecycle()
+                        val showing = replayEpg.takeIf { it.first == playingChannel?.id }?.second
+                        remember(showing, autoNext) {
+                            tv.own.owntv.player.ReplayControls(
+                                title = showing?.now?.title,
+                                nextTitle = showing?.next?.title.takeIf { autoNext },
+                                secondsToNext = {
+                                    val stop = showing?.now?.stopMs
+                                    watchingWallState.value?.let { at -> stop?.let { ((it - at) / 1000L).toInt() } }
+                                },
+                                onPrevious = { liveVm.stepProgramme(forward = false) },
+                                onNext = { liveVm.stepProgramme(forward = true) },
+                                onStay = liveVm::stayWithProgramme,
+                            )
+                        }
+                    } else null,
                     timeshiftOffsetSec = if (isTunedLive) { { timeshiftOffsetState.value } } else null,
                     onTuneToNumber = if (directTuneEnabled && isTunedLive && isLiveStream && !timeshifted && playingChannel != null) liveVm::tuneByNumber else null,
                     directTuneContextKey = playingChannel?.id ?: 0L,

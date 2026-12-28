@@ -78,7 +78,7 @@ fun LiveEpgCard(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         epg.now?.let { entry ->
-            Column(Modifier.widthIn(max = 300.dp)) {
+            Column(Modifier.weight(1.3f, fill = false).widthIn(max = 300.dp)) {
                 SlotLabel(stringResource(if (archive) CoreR.string.content_archive_playing else CoreR.string.content_live_now), colors.primary)
                 Text(
                     entry.title,
@@ -144,7 +144,7 @@ fun LiveEpgCard(
             Box(Modifier.height(34.dp).widthIn(min = 1.dp, max = 1.dp).background(Color.White.copy(alpha = 0.18f)))
         }
         epg.next?.let { entry ->
-            Column(Modifier.widthIn(max = 240.dp)) {
+            Column(Modifier.weight(1f, fill = false).widthIn(max = 240.dp)) {
                 SlotLabel(stringResource(if (archive) CoreR.string.content_archive_then else CoreR.string.content_live_next), Color.White.copy(alpha = 0.45f))
                 Text(
                     entry.title,
@@ -176,6 +176,8 @@ private fun SlotLabel(text: String, color: Color) {
         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
         color = color,
         fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(bottom = 1.dp),
     )
 }

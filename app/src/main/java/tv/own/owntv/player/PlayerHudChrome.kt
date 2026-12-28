@@ -71,6 +71,8 @@ internal fun TopBar(
     // The clock. Rendered between two equal-weight halves so it lands on the true centre of the screen
     // whatever the channel name and guide card happen to be doing on either side of it.
     centre: (@Composable () -> Unit)? = null,
+    // A replay runs from one programme into the next under the same title.
+    programmeTitle: String? = null,
 ) {
     // Reactive meta so the title row updates instantly on a channel zap (the plain vars aren't observed).
     val meta by player.currentMeta.collectAsStateWithLifecycle()
@@ -82,7 +84,7 @@ internal fun TopBar(
         meta.subtitle
     } else {
         buildList {
-            localizedSubtitle?.takeIf { it.isNotBlank() }?.let(::add)
+            (programmeTitle ?: localizedSubtitle)?.takeIf { it.isNotBlank() }?.let(::add)
             meta.seasonNumber?.let { add(stringResource(CoreR.string.player_season_number, it)) }
         }.joinToString(stringResource(CoreR.string.content_metadata_separator)).ifBlank { null }
     }
@@ -109,7 +111,7 @@ internal fun TopBar(
                     }
                     parts.forEachIndexed { i, label ->
                         if (i > 0) Box(Modifier.size(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f)))
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.5f))
+                        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.5f), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     // The LIVE badge has left the top bar: live status belongs beside the timeline that
                     // describes it, so it is now the stateful badge at the right end of the dock's band A.
@@ -271,7 +273,8 @@ internal fun ChannelNumberCard(digits: String, error: String? = null, modifier: 
 internal fun CenterControls(
     player: PlaybackEngine, nav: NavState, playbackRequested: Boolean, isLive: Boolean,
     onRewindLive: (() -> Unit)?, onForwardLive: (() -> Unit)?, timeshiftOffset: () -> Int?,
-    playFocus: FocusRequester, modifier: Modifier = Modifier,
+    playFocus: FocusRequester, modifier: Modifier = Modifier, replay: ReplayControls? = null,
+    rewindFocus: FocusRequester? = null,
 ) {
     val seekStep by player.seekStepMs.collectAsStateWithLifecycle() // Settings -> Seek step
     val rewindMode = onRewindLive != null // this is a catch-up-capable Live channel
@@ -288,9 +291,10 @@ internal fun CenterControls(
             Spacer(Modifier.height(12.dp))
         }
         TransportCapsule {
-            if (nav.hasPrev) CircleButton(OwnTVIcon.SKIP_PREVIOUS, size = 44) { player.previous() }
+            if (nav.hasPrev || replay != null) CircleButton(OwnTVIcon.SKIP_PREVIOUS, size = 44) { replay?.onPrevious?.invoke() ?: player.previous() }
             when {
-                rewindMode -> CircleButton(OwnTVIcon.REWIND, size = 44) { onRewindLive() } // step back into the archive
+                rewindMode -> CircleButton(OwnTVIcon.REWIND, size = 44,
+                    modifier = if (rewindFocus != null) Modifier.focusRequester(rewindFocus) else Modifier) { onRewindLive() } // step back into the archive
                 !isLive -> CircleButton(OwnTVIcon.REWIND, size = 44) { player.seekBy(-seekStep) }
             }
             CircleButton(if (playbackRequested) OwnTVIcon.PAUSE else OwnTVIcon.PLAY, size = 64, primary = true, modifier = Modifier.focusRequester(playFocus)) { player.togglePlayPause() }
@@ -300,7 +304,7 @@ internal fun CenterControls(
             }
             // "Go to live" is no longer a transport button: it is the Go Live pill at the head of the
             // dock's left cluster, beside the timeline it acts on.
-            if (nav.hasNext) CircleButton(OwnTVIcon.SKIP_NEXT, size = 44) { player.next() }
+            if (nav.hasNext || replay != null) CircleButton(OwnTVIcon.SKIP_NEXT, size = 44) { replay?.onNext?.invoke() ?: player.next() }
         }
     }
 }
@@ -322,6 +326,7 @@ internal fun BottomBar(
     onOpenDialog: (HudDialog) -> Unit, onPip: (() -> Unit)?, onAudioMode: (() -> Unit)?,
     onRecordThis: (() -> Unit)? = null, recordingThis: Boolean = false,
     liveFormatLabel: String? = null,
+    archiveOffsetMs: Long = 0L,
     onBack: () -> Unit, modifier: Modifier = Modifier,
 ) {
     // Changes only while rewound into the archive. The film position is read lower still, by
@@ -351,7 +356,7 @@ internal fun BottomBar(
                 Spacer(Modifier.height(10.dp))
             }
             !isLive && duration > 0 -> {
-                VodTimeline(player, position, duration)
+                VodTimeline(player, position, duration, archiveOffsetMs)
                 Spacer(Modifier.height(10.dp))
             }
             isLive -> {
@@ -509,15 +514,15 @@ internal fun NativeLiveTimeline(player: PlaybackEngine) {
 /** A film's seek bar and its two time caps — the only part of the dock that needs the position, so the
  *  only part that recomposes as it ticks (T14). */
 @Composable
-private fun VodTimeline(player: PlaybackEngine, position: () -> Long, duration: Long) {
+private fun VodTimeline(player: PlaybackEngine, position: () -> Long, duration: Long, archiveOffsetMs: Long) {
     val seekStep by player.seekStepMs.collectAsStateWithLifecycle() // Settings -> Seek step
     val buffered by player.bufferedMs.collectAsStateWithLifecycle()
-    val pos = position()
+    val pos = position().coerceAtLeast(0)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TimeCap(formatTime(pos), Alignment.Start)
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
-            SeekBar(positionMs = pos, durationMs = duration, bufferedMs = buffered, stepMs = seekStep,
+            SeekBar(positionMs = pos, durationMs = duration, bufferedMs = buffered + archiveOffsetMs, stepMs = seekStep,
                 onSeek = { player.seekBy(it) }, deferUntilRelease = true, seekGeneration = { player.seekGeneration })
         }
         Spacer(Modifier.width(12.dp))
@@ -536,17 +541,18 @@ internal fun NextEpisodeCard(
     onPlayNow: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    programme: Boolean = false,
 ) {
     val colors = OwnTVTheme.colors
     Column(
         modifier = modifier
-            .widthIn(max = 360.dp)
+            .widthIn(max = 440.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black.copy(alpha = 0.82f))
             .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Text(
-            stringResource(CoreR.string.player_next_episode, seconds()),
+            stringResource(if (programme) tv.own.owntv.R.string.programme_next_in else CoreR.string.player_next_episode, seconds()),
             style = MaterialTheme.typography.labelLarge,
             color = colors.accentOnVideo,
             fontWeight = FontWeight.Bold,

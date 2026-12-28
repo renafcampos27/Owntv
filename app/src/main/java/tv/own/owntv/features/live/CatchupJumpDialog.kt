@@ -181,8 +181,8 @@ internal fun CatchupFailureDialog(channelName: String, onRetry: () -> Unit, onLi
     tv.own.owntv.ui.components.OwnTVPopup(onDismissRequest = onDismiss) {
         Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
             Column(Modifier.dialogPanel(width = 460.dp, corner = 16.dp, padding = 18.dp, scroll = false), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(channelName, style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(CoreR.string.catchup_open_failed), style = MaterialTheme.typography.bodyMedium)
+                Text(channelName, style = MaterialTheme.typography.titleMedium, color = OwnTVTheme.colors.onSurface)
+                Text(stringResource(CoreR.string.catchup_open_failed), style = MaterialTheme.typography.bodyMedium, color = OwnTVTheme.colors.onSurfaceVariant)
                 OwnTVButton(stringResource(CoreR.string.common_retry), onClick = onRetry, modifier = Modifier.focusRequester(focus))
                 OwnTVButton(stringResource(CoreR.string.catchup_return_live), onClick = onLive, style = OwnTVButtonStyle.SECONDARY)
                 OwnTVButton(stringResource(CoreR.string.content_close), onClick = onDismiss, style = OwnTVButtonStyle.SECONDARY)

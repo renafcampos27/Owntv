@@ -266,6 +266,12 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
 
 @Composable
 private fun WelcomeScreen(onNext: () -> Unit) {
+    // OK alone must lead through the wizard, so every step starts on the button that moves on.
+    val startFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(80)
+        runCatching { startFocus.requestFocus() }
+    }
     MainSetupPage {
         Text(
             stringResource(CoreR.string.setup_welcome_to),
@@ -282,12 +288,12 @@ private fun WelcomeScreen(onNext: () -> Unit) {
         Spacer(Modifier.height(30.dp))
         SetupAccentRule()
         Spacer(Modifier.height(26.dp))
-        FirstRunLanguageSelector()
+        FirstRunLanguageSelector(takesFirstFocus = false)
         Spacer(Modifier.height(14.dp))
         OwnTVButton(
             stringResource(CoreR.string.setup_get_started),
             onClick = onNext,
-            modifier = Modifier.width(192.dp).height(50.dp),
+            modifier = Modifier.width(192.dp).height(50.dp).focusRequester(startFocus),
             icon = OwnTVIcon.PLAY,
         )
     }
@@ -296,7 +302,7 @@ private fun WelcomeScreen(onNext: () -> Unit) {
 /**
  * First-run interface size (#179): UI zoom and text size, with a sample line to judge them by.
  *
- * Rendered at [FULL_SETUP_CONTENT_SCALE] rather than the wizard's usual 0.62 — every other setup
+ * Rendered at [FULL_SETUP_CONTENT_SCALE] rather than the wizard's usual [MAIN_SETUP_CONTENT_SCALE] — every other setup
  * page is deliberately drawn smaller than the app it leads into, so tuning a size against one of
  * them would be tuning against the wrong thing. Here the sample text is the size it will really be.
  *
@@ -342,10 +348,6 @@ private fun DisplaySizeScreen(onNext: () -> Unit, onBack: () -> Unit) {
             percent = zoom,
             atMin = zoom <= UiZoom.MIN,
             atMax = zoom >= UiZoom.MAX,
-            // Focus lands on "+", the opposite of the Settings zoom dialog. That dialog is opened to
-            // escape an over-zoomed screen; this step exists because everything was too small (#179),
-            // so the button the user reaches for first is the one that makes things bigger.
-            increaseFocus = fr,
             onDecrease = {
                 val next = UiZoom.clamp(zoom - UiZoom.STEP)
                 if (next < UiZoom.LOW_RAM_WARN && !lowZoomAccepted) pendingLowZoom = next else vm.setZoom(next)
@@ -358,7 +360,6 @@ private fun DisplaySizeScreen(onNext: () -> Unit, onBack: () -> Unit) {
             percent = fontSize,
             atMin = fontSize <= UiFontScale.MIN,
             atMax = fontSize >= UiFontScale.MAX,
-            increaseFocus = null,
             onDecrease = { vm.setFontSize(fontSize - UiFontScale.STEP) },
             onIncrease = { vm.setFontSize(fontSize + UiFontScale.STEP) },
         )
@@ -389,7 +390,7 @@ private fun DisplaySizeScreen(onNext: () -> Unit, onBack: () -> Unit) {
             OwnTVButton(
                 stringResource(CoreR.string.setup_continue),
                 onClick = onNext,
-                modifier = Modifier.width(200.dp),
+                modifier = Modifier.width(200.dp).focusRequester(fr),
             )
         }
     }
@@ -461,7 +462,6 @@ private fun DisplaySizeRow(
     percent: Int,
     atMin: Boolean,
     atMax: Boolean,
-    increaseFocus: FocusRequester?,
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
 ) {
@@ -481,7 +481,6 @@ private fun DisplaySizeRow(
             SetupStepButton(
                 stringResource(CoreR.string.settings_increase),
                 dimmed = atMax,
-                modifier = increaseFocus?.let { Modifier.focusRequester(it) } ?: Modifier,
                 onClick = onIncrease,
             )
         }
@@ -623,7 +622,7 @@ private fun SetupAccentRule() {
     )
 }
 
-private const val MAIN_SETUP_CONTENT_SCALE = 0.62f
+private const val MAIN_SETUP_CONTENT_SCALE = 0.85f
 
 /** No shrink — for the display-size step, whose whole job is to show sizes truthfully (#179). */
 private const val FULL_SETUP_CONTENT_SCALE = 1f
@@ -798,19 +797,19 @@ private fun ChoiceCard(icon: OwnTVIcon, title: String, desc: String, modifier: M
     val colors = OwnTVTheme.colors
     FocusableSurface(
         onClick = onClick,
-        modifier = modifier.size(width = 220.dp, height = 170.dp),
+        modifier = modifier.width(244.dp).heightIn(min = 236.dp),
         shape = RoundedCornerShape(22.dp),
         focusedContainerColor = colors.surfaceContainerHighest,
         unfocusedContainerColor = colors.surfaceContainerHigh,
         selectedContainerColor = colors.surfaceContainerHigh,
         contentAlignment = Alignment.Center,
     ) { focused ->
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(colors.primaryContainer), contentAlignment = Alignment.Center) {
                 OwnTVIcon(icon, tint = colors.onPrimaryContainer, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.height(14.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, color = if (focused) colors.primary else colors.onSurface)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = if (focused) colors.primary else colors.onSurface, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
             Text(desc, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         }

@@ -61,6 +61,7 @@ import tv.own.owntv.ui.components.trapAllFocusExit
 import tv.own.owntv.ui.components.OwnTVButtonStyle
 import tv.own.owntv.ui.components.OwnTVIcon
 import tv.own.owntv.ui.components.longPressMenuGuard
+import tv.own.owntv.ui.format.rememberBestDateFormatter
 import tv.own.owntv.ui.format.rememberSystemTimeFormatter
 import tv.own.owntv.core.theme.GlassSurface
 import tv.own.owntv.ui.theme.OwnTVTheme
@@ -88,6 +89,8 @@ internal fun ProgrammeStripCanvas(
     highlightTime: Long?,
     catchupIds: Set<Long>,
     hScroll: androidx.compose.foundation.ScrollState,
+    /** How much of each programme was watched, by programme start: up to 1, which is to the end. */
+    seen: Map<Long, Float> = emptyMap(),
 ) {
     val programmes = row.programmes
     val windowStart = row.windowStart
@@ -120,6 +123,11 @@ internal fun ProgrammeStripCanvas(
         color = colors.onSurfaceVariant,
         textDirection = TextDirection.Content,
     )
+    // A programme that has been on and cannot be replayed steps back: it is there to read, not to open.
+    val titleGoneStyle = titleStyle.copy(color = colors.onSurfaceVariant)
+    val timeGoneStyle = timeStyle.copy(color = colors.onSurfaceVariant.copy(alpha = 0.7f))
+    val seenBarPx = with(density) { 3.dp.toPx() }
+    val seenBarLiftPx = with(density) { 5.dp.toPx() } // clear of the focus border
     val formatTime = rememberSystemTimeFormatter()
     // Time labels built once (string formatting kept out of the per-frame draw loop).
     // Resolve the templates through Compose so a live locale change invalidates the labels.
@@ -133,9 +141,10 @@ internal fun ProgrammeStripCanvas(
         windowStart + ((scrollPx + viewportWidth) / pxPerMin * 60_000).toLong())
     val labels = remember(programmes, cells, visible, now, formatTime, timeRangeTemplate, nowTemplate) {
         visible.associateWith { index ->
-            val p = programmes[cells[index].programmeIndex]
+            val cell = cells[index]
+            val p = programmes[cell.programmeIndex]
             val t = String.format(java.util.Locale.ROOT, timeRangeTemplate, formatTime(p.displayStartMs), formatTime(p.displayStopMs))
-            if (now in p.startMs until p.stopMs) String.format(java.util.Locale.ROOT, nowTemplate, t) else t
+            if (GuideProgrammeCells.onNow(cell, now)) String.format(java.util.Locale.ROOT, nowTemplate, t) else t
         }
     }
     // Vertical "now" marker + catch-up glyph — measured once, reused each frame.
@@ -159,12 +168,14 @@ internal fun ProgrammeStripCanvas(
             val x = ((s - windowStart) / 60_000f) * pxPerMin - scrollPx
             val w = (((e - s) / 60_000f) * pxPerMin - gapPx).coerceAtLeast(0f)
             if (w <= 0f || x + w <= 0f || x >= viewW) continue // cull off-screen programmes
-            val isNow = now in p.startMs until p.stopMs
+            val isNow = GuideProgrammeCells.onNow(cell, now)
             val hi = highlightTime != null && highlightTime in s until e
+            val gone = !isNow && !hi && p.stopMs <= now && p.id !in catchupIds
             clipRect(left = x.coerceAtLeast(0f), top = 0f, right = (x + w).coerceAtMost(viewW), bottom = h) {
             val bg = when {
                 hi -> colors.card
                 isNow -> colors.primaryContainer.copy(alpha = 0.18f)
+                gone -> colors.surfaceContainerHigh.copy(alpha = 0.45f)
                 else -> colors.surfaceContainerHigh
             }
             drawRoundRect(color = bg, topLeft = Offset(x, 0f), size = Size(w, h), cornerRadius = corner)
@@ -181,8 +192,8 @@ internal fun ProgrammeStripCanvas(
             val badgeSpace = if (p.id in catchupIds && w > padPx * 4) catchupGlyph.size.width + padPx else 0f
             val textW = ((x + w).coerceAtMost(viewW) - textX - padPx - badgeSpace).toInt()
             if (textW > 8) {
-                val tStyle = if (isNow && !hi) titleNowStyle else titleStyle
-                val mStyle = if (isNow && !hi) timeNowStyle else timeStyle
+                val tStyle = if (isNow && !hi) titleNowStyle else if (gone) titleGoneStyle else titleStyle
+                val mStyle = if (isNow && !hi) timeNowStyle else if (gone) timeGoneStyle else timeStyle
                 val title = measurer.measure(p.title, tStyle, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = textW))
                 val time = measurer.measure(labels.getValue(cellIndex), mStyle, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = textW))
                 val top = (h - (title.size.height + time.size.height + 2)) / 2f
@@ -192,6 +203,15 @@ internal fun ProgrammeStripCanvas(
             // Catch-up badge (↻) at the cell's top-right — only on programmes this channel can rewind from.
             if (p.id in catchupIds && w > 50f) {
                 drawText(catchupGlyph, topLeft = Offset(x + w - catchupGlyph.size.width - 4f, 3f))
+            }
+            // How far this programme was watched: a line along the bottom, full when it was seen to the end.
+            seen[p.startMs]?.let { share ->
+                val untilMs = p.startMs + ((p.stopMs - p.startMs) * share).toLong()
+                val barW = (((minOf(e, untilMs) - s) / 60_000f) * pxPerMin - gapPx).coerceAtMost(w) - padPx
+                if (barW > 0f) drawRoundRect(
+                    color = colors.primary, topLeft = Offset(x + padPx / 2f, h - seenBarPx - seenBarLiftPx), size = Size(barW, seenBarPx),
+                    cornerRadius = CornerRadius(seenBarPx / 2f, seenBarPx / 2f),
+                )
             }
             }
         }
@@ -232,6 +252,11 @@ internal fun ProgrammeDetailDialog(
     onPlayCatchupExternal: () -> Unit = {},
     replayUnconfirmed: Boolean = false,
     replayEvidence: ReplayEvidenceStore.Outcome? = null,
+    /** How far into the programme the viewer stopped last time; null when there is nowhere to carry on from. */
+    resumeAtMs: Long? = null,
+    /** The viewer has seen this programme to the end. */
+    watched: Boolean = false,
+    onResumeCatchup: () -> Unit = {},
     // Denser variant for the Live TV catch-up picker, which opens this on top of an already-small
     // popup chain — full-size chrome dwarfed the picker it came from. Guide keeps the roomy layout.
     compact: Boolean = false,
@@ -257,6 +282,9 @@ internal fun ProgrammeDetailDialog(
 ) {
     val colors = OwnTVTheme.colors
     val formatTime = rememberSystemTimeFormatter()
+    val formatDate = rememberBestDateFormatter("EEEdMMM")
+    // The programme is on now: the channel itself is one press away, not only its beginning.
+    val onAir = System.currentTimeMillis() in programme.startMs until programme.stopMs
     // The grid load drops `description` to stay under the CursorWindow limit, so fetch it on demand
     // here (fall back to the row's own value when it was loaded by the lazy per-row path).
     val description by produceState(programme.description, programme.id) {
@@ -296,7 +324,9 @@ internal fun ProgrammeDetailDialog(
                 Spacer(Modifier.height(6.dp))
                 Text(programme.title, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, color = colors.onSurface)
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                Text(stringResource(CoreR.string.content_epg_time_range, formatTime(programme.displayStartMs), formatTime(programme.displayStopMs)), style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
+                // The day too: three days back, the hours alone do not say which evening this was.
+                Text(formatDate(programme.displayStartMs) + stringResource(CoreR.string.content_epg_bits_separator) +
+                    stringResource(CoreR.string.content_epg_time_range, formatTime(programme.displayStartMs), formatTime(programme.displayStopMs)), style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
                 if (programme.guideShiftMs != 0L) {
                     Text(stringResource(R.string.epg_grid_corrected_clock, formatTime(programme.startMs), formatTime(programme.stopMs)),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -319,20 +349,18 @@ internal fun ProgrammeDetailDialog(
                     )
                 }
                 Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
-                if (canCatchup && replayEvidence != null) {
-                    Text(
-                        stringResource(if (replayEvidence == ReplayEvidenceStore.Outcome.STARTED) CoreR.string.epg_replay_started else CoreR.string.epg_replay_attempt_failed),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                } else if (replayUnconfirmed) {
-                    Text(stringResource(CoreR.string.epg_replay_unconfirmed), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                } else if (canCatchup) {
-                    Text(stringResource(CoreR.string.epg_replay_advertised), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                } else if (!canCatchup && programme.stopMs <= System.currentTimeMillis()) {
-                    Text(stringResource(CoreR.string.content_epg_catchup_unavailable), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                // One plain line on what can be done with this programme, the viewer's own history first.
+                val status = when {
+                    canCatchup && resumeAtMs != null -> stringResource(R.string.guide_replay_left_at, (resumeAtMs / 60_000L).toInt())
+                    canCatchup && watched -> stringResource(R.string.guide_replay_seen)
+                    canCatchup && replayEvidence == ReplayEvidenceStore.Outcome.ATTEMPT_FAILED -> stringResource(R.string.guide_replay_failed_before)
+                    replayUnconfirmed -> stringResource(R.string.guide_replay_maybe_gone)
+                    canCatchup -> stringResource(R.string.guide_replay_available)
+                    programme.stopMs <= System.currentTimeMillis() -> stringResource(CoreR.string.content_epg_catchup_unavailable)
+                    else -> null
+                }
+                if (status != null) {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                 }
                 // FlowRow so the actions wrap to a second line on narrower screens instead of the last
@@ -352,7 +380,21 @@ internal fun ProgrammeDetailDialog(
                                 SettingsRepository.CatchupPlayer.EXTERNAL -> onPlayCatchupExternal()
                             }
                         }
-                        OwnTVButton(stringResource(if (replayUnconfirmed) CoreR.string.epg_try_replay else CoreR.string.content_epg_watch_start), onClick = startCatchup, icon = OwnTVIcon.PLAY, compact = compact, modifier = Modifier.focusRequester(fr))
+                        if (resumeAtMs != null) {
+                            // Carrying on is what the viewer most likely came back for; the beginning stays one step away.
+                            val at = tv.own.owntv.ui.components.formatTimestamp(androidx.compose.ui.platform.LocalContext.current.resources, resumeAtMs)
+                            OwnTVButton(stringResource(CoreR.string.content_resume_at, at), onClick = onResumeCatchup, icon = OwnTVIcon.PLAY, compact = compact, modifier = Modifier.focusRequester(fr))
+                            OwnTVButton(stringResource(CoreR.string.content_epg_watch_start), onClick = startCatchup, style = OwnTVButtonStyle.SECONDARY, compact = compact)
+                        } else {
+                            OwnTVButton(stringResource(if (replayUnconfirmed) CoreR.string.epg_try_replay else CoreR.string.content_epg_watch_start), onClick = startCatchup, icon = OwnTVIcon.PLAY, compact = compact, modifier = Modifier.focusRequester(fr))
+                        }
+                    }
+                    if (onAir) {
+                        OwnTVButton(
+                            stringResource(CoreR.string.search_watch_live), onClick = onWatch, icon = OwnTVIcon.LIVE_TV, compact = compact,
+                            style = if (canCatchup) OwnTVButtonStyle.SECONDARY else OwnTVButtonStyle.PRIMARY,
+                            modifier = if (canCatchup) Modifier else Modifier.focusRequester(fr),
+                        )
                     }
                     // Record. What it offers depends on what is already true of this programme, so
                     // the button never lies: nothing yet → Record (or "from catch-up" when the
@@ -421,7 +463,7 @@ internal fun ProgrammeDetailDialog(
                         icon = OwnTVIcon.FAVORITE,
                         compact = compact,
                     )
-                    OwnTVButton(stringResource(CoreR.string.settings_close), onClick = onDismiss, style = OwnTVButtonStyle.SECONDARY, compact = compact, modifier = if (!canCatchup) Modifier.focusRequester(fr) else Modifier)
+                    OwnTVButton(stringResource(CoreR.string.settings_close), onClick = onDismiss, style = OwnTVButtonStyle.SECONDARY, compact = compact, modifier = if (!canCatchup && !onAir) Modifier.focusRequester(fr) else Modifier)
                 }
             }
         }

@@ -7,6 +7,9 @@ internal object GuideProgrammeCells {
     data class FragmentKey(val sourceId: Long, val channel: String, val programmeStartMs: Long, val fragmentStartMs: Long)
     data class Cell(val programmeIndex: Int, val startMs: Long, val stopMs: Long, val key: FragmentKey)
 
+    /** Where two listings overlap, only the one drawn at this moment is on now: not the one it has replaced. */
+    fun onNow(cell: Cell, now: Long): Boolean = now in cell.startMs until cell.stopMs
+
     /** Sorted, non-overlapping cells: seek once, then visit only the viewport. */
     fun visible(cells: List<Cell>, from: Long, to: Long): IntRange {
         if (to <= from) return IntRange.EMPTY

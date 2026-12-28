@@ -793,8 +793,15 @@ fun LiveScreen(
 
             if (channels.itemCount == 0) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // Empty is only an answer once the first page has been read to its end.
+                    val loading = channels.loadState.refresh is androidx.paging.LoadState.Loading ||
+                        (channels.loadState.refresh is androidx.paging.LoadState.NotLoading && !channels.loadState.append.endOfPaginationReached)
                     Text(
-                        if (searchQuery.isNotBlank()) stringResource(CoreR.string.content_no_channels_found, searchQuery.trim()) else stringResource(CoreR.string.content_no_channels_here),
+                        when {
+                            loading -> stringResource(CoreR.string.settings_loading)
+                            searchQuery.isNotBlank() -> stringResource(CoreR.string.content_no_channels_found, searchQuery.trim())
+                            else -> stringResource(CoreR.string.content_no_channels_here)
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = OwnTVTheme.colors.onSurfaceVariant,
                     )

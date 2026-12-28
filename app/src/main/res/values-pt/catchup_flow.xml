@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="programme_next_in">A seguir dentro de %1$d s</string>
+    <string name="programme_ended">O programa terminou.</string>
+    <string name="programme_watch_next">Ver a seguir: %1$s</string>
+    <string name="programme_resume_title">Continuar onde ficaste?</string>
+    <string name="guide_day_button">Dia</string>
+    <string name="guide_day_title">Escolher o dia</string>
+    <string name="guide_day_today">Hoje</string>
+    <string name="guide_day_yesterday">Ontem</string>
+    <string name="guide_day_tomorrow">Amanhã</string>
+    <string name="guide_replay_available">Disponível em diferido.</string>
+    <string name="guide_replay_available_mark">↻ disponível em diferido</string>
+    <string name="guide_replay_left_at">Disponível em diferido. Paraste aos %1$d min.</string>
+    <string name="guide_replay_seen">Disponível em diferido. Já viste este programa.</string>
+    <string name="guide_replay_failed_before">Da última vez não abriu. Podes tentar outra vez.</string>
+    <string name="guide_replay_maybe_gone">Este programa é mais antigo do que o canal guarda. Pode já não estar disponível.</string>
+    <string name="guide_seen">visto</string>
+    <string name="guide_seen_part">visto a meio</string>
+</resources>

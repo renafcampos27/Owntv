@@ -172,7 +172,7 @@ fun EpgScreen(
     onPlayChannel: (channel: ChannelEntity, channels: List<ChannelEntity>) -> Unit,
     /** "Watch from start" on a catch-up programme. Required for the same reason, and additionally so the
      *  archive is tracked as catch-up playback (which decides what engine toggle the player HUD offers). */
-    onPlayCatchup: (channel: ChannelEntity, programme: EpgProgrammeEntity, owner: tv.own.owntv.features.live.CatchupOwner) -> Unit,
+    onPlayCatchup: (channel: ChannelEntity, programme: EpgProgrammeEntity, owner: tv.own.owntv.features.live.CatchupOwner, resume: Boolean) -> Unit,
     captureCatchupOwner: (ChannelEntity) -> tv.own.owntv.features.live.CatchupOwner,
     acceptsCatchupOwner: (tv.own.owntv.features.live.CatchupOwner) -> Boolean,
     onPlayCatchupExternal: (ChannelEntity, EpgProgrammeEntity, tv.own.owntv.features.live.CatchupOwner) -> Unit,
@@ -221,6 +221,13 @@ fun EpgScreen(
     // The channel a dialog was opened from — focus returns to its row when the dialog closes.
     val restoreCell = remember { FocusRequester() }
     var restoreChannelId by remember { mutableStateOf<Long?>(null) }
+    // A programme's detail is opened from its cell, so focus returns to that cell: on the channel name
+    // OK would start the live channel instead of the programme the viewer was looking at.
+    val restoreStrip = remember { FocusRequester() }
+    var restoreToStrip by remember { mutableStateOf(false) }
+    val dayButton = remember { FocusRequester() }
+    var dayPickerOpen by remember { mutableStateOf(false) }
+    var restoreToDay by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Pair<ChannelEntity, EpgProgrammeEntity>?>(null) }
     var detailOwner by remember { mutableStateOf<Any?>(null) }
     var detailRequestOwner by remember { mutableStateOf<tv.own.owntv.features.live.CatchupOwner?>(null) }
@@ -236,6 +243,11 @@ fun EpgScreen(
     var viewportReady by remember(state.profileId) { mutableStateOf(false) }
     var inCellMode by remember(state.profileId) { mutableStateOf(savedBrowse?.cellMode ?: false) }
     var cursorTime by remember(state.profileId) { mutableStateOf(savedBrowse?.cursorMs ?: 0L) }
+    // The row the viewer was browsing programme by programme when they left to watch something.
+    val returnCellChannelId = savedBrowse?.takeIf { it.cellMode }?.channelId
+    // What this profile has watched of past programmes, to mark them in the grid and offer to carry on.
+    val replayMarks by remember(recordContext, state.profileId) { ReplayPositionStore(recordContext).marks(state.profileId) }
+        .collectAsStateWithLifecycle(emptyMap())
     // The channel whose programme strip currently has focus — drives the non-modal bottom info strip.
     var focusedChannel by remember(state.profileId) { mutableStateOf<ChannelEntity?>(null) }
     // The pending focus target onEnter routes to: our own restore requests cross into this group
@@ -254,13 +266,17 @@ fun EpgScreen(
     // at all (spinner branch), so a requestFocus would silently fail and burn the restore flag.
     LaunchedEffect(restoreFocus, state.loading, state.channels.size) {
         if (!restoreFocus || state.loading || state.channels.isEmpty()) return@LaunchedEffect
-        val idx = (vm.lastTunedChannelId ?: savedBrowse?.channelId)?.let { id -> state.channels.indexOfFirst { it.id == id } } ?: -1
-        val target = if (idx >= 0) tunedCell else firstCell
+        val tunedId = vm.lastTunedChannelId ?: savedBrowse?.channelId
+        val idx = tunedId?.let { id -> state.channels.indexOfFirst { it.id == id } } ?: -1
+        // Back from a programme chosen in its row: land on that programme again, ready for the next one.
+        val toCell = idx >= 0 && tunedId == returnCellChannelId
+        val target = if (toCell) restoreStrip else if (idx >= 0) tunedCell else firstCell
         if (idx >= 0) runCatching { rowListState.scrollToItem(idx) }
         pendingEnter = target
         kotlinx.coroutines.delay(80)
         repeat(3) {
             if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                if (toCell) inCellMode = true
                 onRestored()
                 return@LaunchedEffect
             }
@@ -387,7 +403,7 @@ fun EpgScreen(
 
     // Closing ANY of the guide's overlays (programme detail, the match chooser, the manual EPG picker)
     // would otherwise drop focus to the sidebar. Restore focus to the row the dialog was opened from.
-    val anyDialogOpen = detail != null || matchChooser != null || matchingChannel != null || inheritanceChannel != null || offsetChannel != null
+    val anyDialogOpen = detail != null || matchChooser != null || matchingChannel != null || inheritanceChannel != null || offsetChannel != null || dayPickerOpen
     var hadDialog by remember { mutableStateOf(false) }
     LaunchedEffect(anyDialogOpen) {
         if (anyDialogOpen) {
@@ -397,7 +413,8 @@ fun EpgScreen(
         if (!hadDialog) return@LaunchedEffect
         hadDialog = false
         val idx = restoreChannelId?.let { id -> state.channels.indexOfFirst { it.id == id } } ?: -1
-        val target = if (idx >= 0) restoreCell else firstCell
+        val toStrip = idx >= 0 && restoreToStrip
+        val target = if (restoreToDay) dayButton else if (toStrip) restoreStrip else if (idx >= 0) restoreCell else firstCell
         val inputGuard = tv.own.owntv.ui.components.dialogRestoreInputGuard
         val revision = inputGuard.revision
         tv.own.owntv.ui.components.restoreDialogFocus(true, { target.requestFocus() }, {
@@ -405,6 +422,8 @@ fun EpgScreen(
         }, { inputGuard.revision == revision && !inputGuard.pointerActive })
         pendingEnter = null
         restoreChannelId = null // release the row after restoration, including user cancellation
+        restoreToStrip = false
+        restoreToDay = false
     }
 
     Column(
@@ -439,7 +458,7 @@ fun EpgScreen(
             FocusableSurface(onClick = onBack, modifier = Modifier.size(44.dp).semantics { contentDescription = backDescription }, shape = RoundedCornerShape(14.dp), contentAlignment = Alignment.Center, surface = GlassSurface.CARDS) { _ ->
                 OwnTVIcon(OwnTVIcon.BACK, tint = colors.onSurface, modifier = Modifier.size(20.dp))
             }
-            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.screenTitle, color = colors.onSurface, maxLines = 1)
+            Text(stringResource(CoreR.string.content_epg_title), style = MaterialTheme.typography.screenTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val search: @Composable (Modifier) -> Unit = { searchModifier ->
             SearchBar(query = query, onQueryChange = vm::setQuery, placeholder = stringResource(CoreR.string.content_epg_search_hint), modifier = searchModifier)
@@ -449,12 +468,15 @@ fun EpgScreen(
                 // Earlier is on the left in every language, like the timeline below.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GuideDayButton(stringResource(CoreR.string.guide_previous_day), earlier = true) { moveTime(-1, true) }
                         // Jump the timeline back to the current time (useful after browsing the catch-up archive).
                         if (liveNow in state.windowStart..state.windowEnd) {
                             OwnTVButton(stringResource(CoreR.string.setup_now), onClick = jumpToNow, style = OwnTVButtonStyle.SECONDARY)
                         }
-                        GuideDayButton(stringResource(CoreR.string.guide_next_day), earlier = false) { moveTime(1, true) }
+                        // One list of days instead of stepping back a day at a time; it holds only days the guide has.
+                        val dayDescription = stringResource(R.string.guide_day_title)
+                        OwnTVButton(stringResource(R.string.guide_day_button), onClick = { restoreToDay = true; dayPickerOpen = true },
+                            modifier = Modifier.focusRequester(dayButton).testTag("owntv_epg_day").semantics { contentDescription = dayDescription },
+                            icon = OwnTVIcon.CHEVRON_DOWN, style = OwnTVButtonStyle.SECONDARY)
                     }
                 }
             }
@@ -553,8 +575,10 @@ fun EpgScreen(
                                     else -> null
                                 },
                                 onTune = { vm.noteChannelTuned(channel); onPlayChannel(channel, state.channels) },
-                                onOpen = { restoreChannelId = channel.id; detailOwner = catchupContextKey; detailRequestOwner = captureCatchupOwner(channel); detail = channel to it },
-                                onMatchEpg = { restoreChannelId = channel.id; matchChooser = channel },
+                                stripFocus = restoreStrip.takeIf { channel.id == (if (restoreToStrip) restoreChannelId else returnCellChannelId) },
+                                marks = replayMarks,
+                                onOpen = { restoreChannelId = channel.id; restoreToStrip = true; detailOwner = catchupContextKey; detailRequestOwner = captureCatchupOwner(channel); detail = channel to it },
+                                onMatchEpg = { restoreChannelId = channel.id; restoreToStrip = false; matchChooser = channel },
                                 inCellMode = inCellMode,
                                 cursorTime = cursorTime,
                             onEnterCell = {
@@ -578,13 +602,29 @@ fun EpgScreen(
                     inCellMode = inCellMode,
                     vm = vm,
                 now = liveNow,
+                    marks = replayMarks,
                 )
             }
         }
     }
 
+    if (dayPickerOpen) {
+        val zone = java.time.ZoneId.systemDefault()
+        val shownDay = guideDayFromToday(if (cursorTime > 0) cursorTime else liveNow, liveNow, zone)
+        GuideDayDialog(
+            days = remember(state.windowStart, state.windowEnd, liveNow / 3_600_000L) { guideDays(state.windowStart, state.windowEnd, liveNow, zone) },
+            current = shownDay,
+            onPick = { day ->
+                dayPickerOpen = false
+                if (day.fromToday == 0) jumpToNow() else moveTime(day.fromToday - shownDay, true)
+            },
+            onDismiss = { dayPickerOpen = false },
+        )
+    }
+
     detail?.let { (channel, p) ->
         val requestOwner = detailRequestOwner
+        val replayMark = replayMarks[channel.id to p.startMs]
         val replayRevision by sessionReplayEvidence.revision.collectAsStateWithLifecycle()
         val replayEvidence = remember(replayRevision, requestOwner, channel.id, p.startMs, p.stopMs) {
             requestOwner?.let { owner ->
@@ -616,6 +656,15 @@ fun EpgScreen(
             channelName = channel.name,
             programme = p,
             replayEvidence = replayEvidence,
+            resumeAtMs = replayMark?.takeIf { !it.done }?.let { it.atMs - p.startMs },
+            watched = replayMark?.done == true,
+            onResumeCatchup = {
+                detail = null
+                requestOwner?.takeIf(acceptsCatchupOwner)?.let { owner ->
+                    vm.noteChannelTuned(channel)
+                    onPlayCatchup(channel, p, owner, true)
+                }
+            },
             // A provider-fetched row is in no table, so its synopsis is the one it already carries;
             // only a stored row needs fetching by id.
             loadDescription = { id -> p.description ?: vm.programmeDescription(id) },
@@ -640,7 +689,7 @@ fun EpgScreen(
                 detail = null
                 requestOwner?.takeIf(acceptsCatchupOwner)?.let { owner ->
                     vm.noteChannelTuned(channel)
-                    onPlayCatchup(channel, p, owner)
+                    onPlayCatchup(channel, p, owner, false)
                 }
             },
             // External play needs no shell involvement: nothing is mounted in-app, so it goes straight
@@ -896,6 +945,8 @@ private fun GuideChannelRow(
     now: Long,
     hScroll: androidx.compose.foundation.ScrollState,
     labelFocus: FocusRequester?,
+    stripFocus: FocusRequester?,
+    marks: Map<Pair<Long, Long>, ReplayPositionStore.Entry>,
     onTune: () -> Unit,
     onOpen: (EpgProgrammeEntity) -> Unit,
     onMatchEpg: () -> Unit,
@@ -1009,6 +1060,7 @@ private fun GuideChannelRow(
                 .testTag(if (!rowState.loading && !rowState.failed && !programmes.isNullOrEmpty())
                     "owntv_epg_strip_ready_${channel.id}" else "owntv_epg_strip_pending_${channel.id}")
                 .focusRequester(stripFR)
+                .then(if (stripFocus != null) Modifier.focusRequester(stripFocus) else Modifier)
                 .onFocusChanged { stripFocused = it.isFocused; if (it.isFocused) onStripFocused(channel) }
                 .onKeyEvent { e ->
                     // A nested retry button handles its own keys. In particular, do not let
@@ -1061,6 +1113,7 @@ private fun GuideChannelRow(
                     highlightTime = if (stripFocused && inCellMode) cursorTime else null,
                     catchupIds = catchupIds,
                     hScroll = hScroll,
+                    seen = remember(progs, marks, channel.id) { seenShares(progs, channel.id, marks) },
                 )
             }
             if (rowState.loading || (!rowState.failed && programmes.isNullOrEmpty())) {
@@ -1151,6 +1204,7 @@ private fun GuideInfoStrip(
     inCellMode: Boolean,
     vm: EpgViewModel,
     now: Long,
+    marks: Map<Pair<Long, Long>, ReplayPositionStore.Entry>,
 ) {
     val colors = OwnTVTheme.colors
     val formatTime = rememberSystemTimeFormatter()
@@ -1207,7 +1261,8 @@ private fun GuideInfoStrip(
                     date,
                     stringResource(CoreR.string.content_epg_time_range, formatTime(p.displayStartMs), formatTime(p.displayStopMs)),
                     runtimeMin.takeIf { it > 0 }?.let { stringResource(CoreR.string.content_epg_runtime, it) },
-                    if (catchup) stringResource(CoreR.string.content_epg_catchup)
+                    marks[focusedChannel.id to p.startMs]?.let { stringResource(if (it.done) R.string.guide_seen else R.string.guide_seen_part) },
+                    if (catchup) stringResource(R.string.guide_replay_available_mark)
                     else if (focusedChannel.catchup && p.stopMs <= now) stringResource(R.string.ui_epg_outside_archive) else null,
                 ).joinToString(stringResource(CoreR.string.content_epg_bits_separator))
                 Text(bits, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1295,23 +1350,10 @@ private fun GuideTimeAxis(
     }
 }
 
-/** The guide header without its text: back, day arrows, paddings, icons, gaps and a usable search field. */
+/** The guide header without its text: back, the day button, paddings, icons, gaps and a usable search field. */
 private val GuideHeaderFixedWidth = 460.dp
 /** Its labels at font scale 1. */
 private val GuideHeaderTextWidth = 310.dp
-
-@Composable
-private fun GuideDayButton(description: String, earlier: Boolean, onClick: () -> Unit) {
-    val colors = OwnTVTheme.colors
-    FocusableSurface(
-        onClick = onClick, modifier = Modifier.size(44.dp).semantics { contentDescription = description },
-        shape = RoundedCornerShape(50), unfocusedContainerColor = colors.surfaceContainerHigh,
-        contentAlignment = Alignment.Center, surface = GlassSurface.CARDS,
-    ) { focused ->
-        OwnTVIcon(OwnTVIcon.CHEVRON, tint = if (focused) colors.primary else colors.onSurface,
-            modifier = Modifier.size(20.dp).rotate(if (earlier) 180f else 0f))
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

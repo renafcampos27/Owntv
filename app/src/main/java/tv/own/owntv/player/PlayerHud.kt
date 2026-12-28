@@ -27,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,9 +143,13 @@ fun PlayerHud(
     waitingForRecentChannel: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
     selectingLiveEngine: Boolean = false,
     silentFormatOpening: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
+    /** More attempts follow, so an engine error is not shown yet. */
+    tryingFormats: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
     openingChannel: kotlinx.coroutines.flow.StateFlow<tv.own.owntv.core.database.entity.ChannelEntity?>? = null,
     requestedLiveFormat: kotlinx.coroutines.flow.StateFlow<ChannelStreamFormat?>? = null,
     onChooseLiveFormat: ((ChannelStreamFormat) -> Unit)? = null,
+    /** Try again from the start, in every format; without it Retry asks the engine alone. */
+    onRetryLive: (() -> Unit)? = null,
     onPip: (() -> Unit)? = null,
     // Switch to audio-only mode (stops video decode, surfaces the top-bar now-playing bar). Null hides it.
     onAudioMode: (() -> Unit)? = null,
@@ -217,6 +222,10 @@ fun PlayerHud(
     // the present, and only the real clock shows. Drives the second, framed clock at top centre.
     // Lambda for the same reason as [timeshiftOffsetSec]: this instant advances every second too.
     watchingWallMs: (() -> Long?)? = null,
+    // Where the archive request on screen sits in its programme. A replay is made of several requests,
+    // and none of them says how long it is: the bar follows the programme instead.
+    archiveSpan: ArchiveSpan? = null,
+    replay: ReplayControls? = null,
     modifier: Modifier = Modifier,
 ) {
 
@@ -238,14 +247,19 @@ fun PlayerHud(
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val playbackRequested by player.playbackRequested.collectAsStateWithLifecycle()
     val position = player.position.collectAsStateWithLifecycle()
-    val duration by player.duration.collectAsStateWithLifecycle()
+    val engineDuration by player.duration.collectAsStateWithLifecycle()
+    val duration = archiveSpan?.lengthMs ?: engineDuration
+    val archiveOffsetMs = archiveSpan?.offsetMs ?: 0L
     val buffering by player.buffering.collectAsStateWithLifecycle()
     val opening = openingChannel?.collectAsStateWithLifecycle()?.value
     val reopenWait by (recentChannelWaitSeconds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsStateWithLifecycle()
     val reopenPending = waitingForRecentChannel?.collectAsStateWithLifecycle()?.value == true
-    val openingPending = selectingLiveEngine || reopenPending
-    val silentOpening = silentFormatOpening?.collectAsStateWithLifecycle()?.value == true
     val engineError by player.error.collectAsStateWithLifecycle()
+    // An attempt that failed with others still to come reads as opening, not as a broken channel.
+    val moreAttempts = tryingFormats?.collectAsStateWithLifecycle()?.value == true
+    val betweenAttempts = engineError != null && moreAttempts
+    val openingPending = selectingLiveEngine || reopenPending || betweenAttempts
+    val silentOpening = silentFormatOpening?.collectAsStateWithLifecycle()?.value == true
     val error = engineError.takeUnless { openingPending }
     val errorInfo by player.errorInfo.collectAsStateWithLifecycle()
     val providerBackOff by player.providerBackOff.collectAsStateWithLifecycle()
@@ -290,14 +304,28 @@ fun PlayerHud(
     LaunchedEffect(nextUpTitle, nav.hasNext) { autoNextDismissed = false }
     val msToAdvance: () -> Long = { if (!isLive && duration > 0L) (duration - 8_000L) - position.value else Long.MAX_VALUE }
     val nextCardDue by remember(isLive, duration) { derivedStateOf { msToAdvance() in 0L..30_000L } }
-    val showNextCard = !isLive && error == null && nav.hasNext && nextUpTitle != null &&
-        nextCardDue && !autoNextDismissed
+    val currentReplay by rememberUpdatedState(replay)
+    LaunchedEffect(replay?.nextTitle) { autoNextDismissed = false }
+    val nextProgrammeDue by remember { derivedStateOf { currentReplay?.secondsToNext?.invoke()?.let { it in 0..30 } == true } }
+    val showNextProgramme = replay?.nextTitle != null && error == null && nextProgrammeDue && !autoNextDismissed && !inert
+    val showNextCard = showNextProgramme || (!isLive && error == null && nav.hasNext && nextUpTitle != null &&
+        nextCardDue && !autoNextDismissed)
 
     var controlsVisible by visibility
     var showInfo by remember { mutableStateOf(false) } // stream technical-info overlay
     // Used only by "Report this stream", which writes the current readout into the playback log (F18).
     val reportContext = androidx.compose.ui.platform.LocalContext.current
     var wakeTick by remember { mutableIntStateOf(0) }
+    // When the remote was last used with the controls up; and, for the countdown card, whether it was
+    // showing at the last pass and whether it took the focus. Plain holders: nothing redraws on them.
+    val lastKeyAt = remember { longArrayOf(0L) }
+    val nextCardState = remember { booleanArrayOf(false, false) }
+    // The first press of rewind on a live channel opens its archive, and the controls are redrawn for
+    // it. The focus goes back to rewind then, not to pause: the second press paused instead of going
+    // further back.
+    val rewindFocus = remember { FocusRequester() }
+    val backToRewind = remember { booleanArrayOf(false) }
+    LaunchedEffect(controlsVisible) { if (!controlsVisible) backToRewind[0] = false }
 
     val hiddenOkPresses = remember { RemoteShortcutPressTracker(PLAYER_SHORTCUT_LONG_PRESS_MS) }
     val forceShow = error != null || dialog != HudDialog.NONE
@@ -439,20 +467,38 @@ fun PlayerHud(
         player.setBitrateTrackingEnabled(showInfo)
         onDispose { player.setBitrateTrackingEnabled(false) }
     }
-    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, showInfo) {
+    // Nothing can be pressed usefully while a stream is still opening, so that wait does not count: the
+    // controls used to go away just as the picture came back, and the press meant for the same button
+    // then only brought them up again, with the focus on pause.
+    val stillOpening = buffering || openingPending
+    LaunchedEffect(controlsVisible, wakeTick, forceShow, inert, showInfo, stillOpening) {
         // Don't auto-hide under an overlay — hiding is what triggers the catch-all focus grab below.
-        if (controlsVisible && !forceShow && !inert && (!tvAvoMode || !showInfo)) { delay(4500); controlsVisible = false }
+        if (controlsVisible && !forceShow && !inert && (!tvAvoMode || !showInfo) && !stillOpening) { delay(4500); controlsVisible = false }
     }
     LaunchedEffect(controlsVisible, openingPending, error, dialog, inert, showNextCard, showInfo, onChooseLiveFormat != null) {
         // Never steal focus while a dialog is open (its rows own it) or while a shell overlay is up
         // (inert — the overlay owns the D-pad); when either closes this re-runs and hands focus back.
         if (dialog != HudDialog.NONE || inert || showInfo) return@LaunchedEffect
         // The next-episode countdown card owns focus while it's up so Play now / Cancel are reachable.
-        if (showNextCard) { runCatching { nextFocus.requestFocus() }; return@LaunchedEffect }
+        if (showNextCard) {
+            nextCardState[0] = true
+            // Not from under a finger: see [NextCardFocus.mayTake].
+            while (!NextCardFocus.mayTake(controlsVisible, android.os.SystemClock.elapsedRealtime() - lastKeyAt[0])) delay(200)
+            runCatching { nextFocus.requestFocus() }
+            nextCardState[1] = true
+            return@LaunchedEffect
+        }
+        val cardLeft = nextCardState[0]
+        val cardHadFocus = nextCardState[1]
+        nextCardState[0] = false
+        nextCardState[1] = false
+        // A card that came and went while forward was being pressed leaves the focus where the finger is.
+        if (cardLeft && error == null && !openingPending && !NextCardFocus.handsBack(cardHadFocus, controlsVisible)) return@LaunchedEffect
         val target = when {
             !controlsVisible -> catchFocus
             openingPending -> if (onChooseLiveFormat != null) waitingFormatFocus else catchFocus
             error != null -> retryFocus
+            backToRewind[0] && onRewindLive != null -> rewindFocus
             else -> playFocus
         }
         repeat(4) {
@@ -620,6 +666,8 @@ fun PlayerHud(
                 // de facto TV convention (Live Channels, YouTube TV, Pluto TV). All of these keys move
                 // the same way; there is deliberately no split between CH+ and D-pad Up. Wrapping is
                 // intended: CH-/Down from the first channel lands on the last, and vice versa.
+                replay != null && e.key == Key.MediaNext -> { replay.onNext(); true }
+                replay != null && e.key == Key.MediaPrevious -> { replay.onPrevious(); true }
                 canZap && e.key == Key.MediaNext -> { zap(1); true }
                 canZap && e.key == Key.MediaPrevious -> { zap(-1); true }
                 canZap && (isLive || compactStart) && (!controlsVisible || openingPending) && !showInfo && e.key == Key.DirectionUp -> { zap(1); true }
@@ -631,7 +679,7 @@ fun PlayerHud(
                     e.key.horizontalDirection(layoutDirection) == HorizontalDirection.END -> { onOpenGuide(); true }
                 onOpenHistoryList != null && !controlsVisible &&
                     e.key.horizontalDirection(layoutDirection) == HorizontalDirection.END -> { onOpenHistoryList(); true }
-                controlsVisible -> { wakeTick++; false }
+                controlsVisible -> { wakeTick++; lastKeyAt[0] = android.os.SystemClock.elapsedRealtime(); false }
                 else -> false
             }
         },
@@ -717,6 +765,7 @@ fun PlayerHud(
             // right edge — that space belongs to the history list now.
             TopBar(
                 player, isLive, listOfNotNull(engineChip) + streamChips.ifEmpty { listOfNotNull(videoRes) }, duration, onBack,
+                programmeTitle = replay?.title,
                 modifier = Modifier.align(Alignment.TopStart),
                 trailing = if (error == null) liveEpgCard else null,
                 // Hidden behind an error overlay along with the rest of the chrome: a clock ticking
@@ -730,7 +779,10 @@ fun PlayerHud(
             // overlay owns the screen with its own Retry, so the play/rewind/forward must not show behind it.
             if (error == null && !openingPending) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CenterControls(player, nav, playbackRequested, isLive, onRewindLive, onForwardLive, timeshiftOffset, playFocus)
+                    CenterControls(player, nav, playbackRequested, isLive,
+                        onRewindLive?.let { rewind -> { backToRewind[0] = true; rewind() } },
+                        onForwardLive?.let { forward -> { backToRewind[0] = false; forward() } },
+                        timeshiftOffset, playFocus, replay = replay, rewindFocus = rewindFocus)
 
                 }
 
@@ -738,7 +790,8 @@ fun PlayerHud(
                 val reportSavedMessage = stringResource(CoreR.string.player_report_saved)
 
                 BottomBar(
-                    player = player, isLive = isLive, position = { position.value }, duration = duration,
+                    player = player, isLive = isLive, position = { position.value + archiveOffsetMs }, duration = duration,
+                    archiveOffsetMs = archiveOffsetMs,
                     volume = volume, audioCount = audioCount, subCount = subCount, zoomMode = zoomMode,
                     speedLabel = formatSpeed(speed),
                     scrubContextKey = directTuneContextKey, scrubWindowSec = jumpBackWindowSec,
@@ -784,7 +837,15 @@ fun PlayerHud(
         // Next-episode countdown card (VOD queue only) — surfaces the automatic advance with Play now /
         // Cancel. Shown independently of the main controls so it appears even after they auto-hide.
         if (showNextCard) {
-            NextEpisodeCard(
+            if (showNextProgramme) NextEpisodeCard(
+                seconds = { replay.secondsToNext()?.coerceIn(0, 30) ?: 0 },
+                title = replay.nextTitle.orEmpty(),
+                playFocus = nextFocus,
+                onPlayNow = { autoNextDismissed = true; replay.onNext() },
+                onCancel = { autoNextDismissed = true; replay.onStay() },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 120.dp),
+                programme = true,
+            ) else NextEpisodeCard(
                 seconds = { ((msToAdvance() + 999L) / 1000L).toInt().coerceIn(0, 30) },
                 title = nextUpTitle ?: "",
                 playFocus = nextFocus,
@@ -841,7 +902,7 @@ fun PlayerHud(
                 Spacer(Modifier.height(18.dp))
                 OwnTVButton(stringResource(CoreR.string.common_retry), onClick = {
                     if (!selectingLiveEngine && waitingForRecentChannel?.value != true) {
-                        if (onChooseLiveFormat != null && requestedFormat != null) onChooseLiveFormat(requestedFormat)
+                        if (onRetryLive != null && requestedFormat != null) onRetryLive()
                         else player.retry()
                     }
                 }, icon = OwnTVIcon.PLAY, modifier = Modifier.focusRequester(retryFocus))

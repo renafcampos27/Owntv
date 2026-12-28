@@ -88,4 +88,13 @@ class GuideProgrammeCellsTest {
         assertEquals(100L, adjacentTime(rows, 75, 1, 0, 200))
         assertNull(adjacentTime(emptyList(), 75, 1, 0, 200))
     }
+
+    @Test fun onlyTheListingDrawnAtThisMomentIsOnNow() {
+        // The listing from 0 to 120 is replaced at 90 by a newer one that runs to 150.
+        val rows = listOf(programme(0, 120), programme(90, 150))
+        val cells = GuideProgrammeCells.layout(rows, 0, 200)
+        assertEquals(listOf(0), cells.filter { GuideProgrammeCells.onNow(it, 60) }.map { it.programmeIndex })
+        assertEquals(listOf(1), cells.filter { GuideProgrammeCells.onNow(it, 100) }.map { it.programmeIndex })
+        assertTrue(cells.none { GuideProgrammeCells.onNow(it, 150) })
+    }
 }

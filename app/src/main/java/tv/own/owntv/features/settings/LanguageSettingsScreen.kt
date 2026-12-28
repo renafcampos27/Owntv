@@ -79,7 +79,7 @@ import tv.own.owntv.ui.theme.OwnTVTheme
 /** Compact first-launch dropdown. The list itself uses [OwnTVPopup], so it follows the same popup
  * scale, typography, centering, focus isolation, and keyboard-safe geometry as the rest of OwnTV. */
 @Composable
-fun FirstRunLanguageSelector(modifier: Modifier = Modifier) {
+fun FirstRunLanguageSelector(modifier: Modifier = Modifier, takesFirstFocus: Boolean = true) {
     val viewModel: LanguageSettingsViewModel = koinViewModel()
     val currentTag by viewModel.currentTag.collectAsStateWithLifecycle()
     val selectedLocale = remember(currentTag, viewModel.pickerRows) {
@@ -91,6 +91,7 @@ fun FirstRunLanguageSelector(modifier: Modifier = Modifier) {
     val colors = OwnTVTheme.colors
 
     LaunchedEffect(Unit) {
+        if (!takesFirstFocus) return@LaunchedEffect
         kotlinx.coroutines.delay(80)
         runCatching { triggerFocus.requestFocus() }
     }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="programme_next_in">Up next in %1$d s</string>
+    <string name="programme_ended">The programme has ended.</string>
+    <string name="programme_watch_next">Watch next: %1$s</string>
+    <string name="programme_resume_title">Continue where you left off?</string>
+    <string name="guide_day_button">Day</string>
+    <string name="guide_day_title">Choose the day</string>
+    <string name="guide_day_today">Today</string>
+    <string name="guide_day_yesterday">Yesterday</string>
+    <string name="guide_day_tomorrow">Tomorrow</string>
+    <string name="guide_replay_available">Available on catch-up.</string>
+    <string name="guide_replay_available_mark">↻ available on catch-up</string>
+    <string name="guide_replay_left_at">Available on catch-up. You stopped at %1$d min.</string>
+    <string name="guide_replay_seen">Available on catch-up. You have already watched it.</string>
+    <string name="guide_replay_failed_before">It did not open last time. You can try again.</string>
+    <string name="guide_replay_maybe_gone">This programme is older than what the channel keeps. It may no longer be available.</string>
+    <string name="guide_seen">watched</string>
+    <string name="guide_seen_part">partly watched</string>
+</resources>

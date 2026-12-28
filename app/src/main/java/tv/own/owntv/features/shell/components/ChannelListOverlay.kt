@@ -88,6 +88,9 @@ fun ChannelListOverlay(
     val layoutDirection = LocalLayoutDirection.current
     val dismissDirection = if (alignEnd) HorizontalDirection.END else HorizontalDirection.START
     val channelIds = remember(channels) { channels.map { it.id } }
+    val numberWidth = tv.own.owntv.ui.components.channelNumberWidth(
+        remember(channels) { tv.own.owntv.ui.components.channelNumberDigits(channels.asSequence().map { it.number }) },
+    )
     val initialIndex = remember(channelIds, currentId) {
         quickListFocusIndex(channelIds, browsingId = null, playingId = currentId) ?: 0
     }
@@ -175,6 +178,7 @@ fun ChannelListOverlay(
                         isCurrent = isCurrent,
                         nowTitle = nowPlaying[ch.id],
                         showNumber = showNumbers,
+                        numberWidth = numberWidth,
                         providerName = providerNames[ch.sourceId],
                         onClick = onRowClick,
                         modifier = Modifier
@@ -207,6 +211,7 @@ private fun ChannelRow(
     onClick: () -> Unit,
     nowTitle: String? = null,
     showNumber: Boolean = true,
+    numberWidth: androidx.compose.ui.unit.Dp,
     providerName: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -237,6 +242,7 @@ private fun ChannelRow(
                 tv.own.owntv.ui.components.ChannelNumberColumn(
                     number = channel.number,
                     color = colors.onSurfaceVariant,
+                    width = numberWidth,
                 )
             }
             // Name + (optional) current programme subtitle, shown only when guide data exists.
