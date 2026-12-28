@@ -541,6 +541,7 @@ private fun NavLabel(text: String) {
             style = MaterialTheme.typography.labelLarge,
             color = colors.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .clip(shape)
                 .background(colors.surfaceContainerHigh)
