@@ -961,6 +961,7 @@ private fun GuideChannelRow(
     channelWidth: androidx.compose.ui.unit.Dp,
 ) {
     val colors = OwnTVTheme.colors
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     // Cache peek as the initial value → a row scrolled back into view renders instantly, with no
     // flash and no second query. A miss reads that one channel through the indexed per-channel query
@@ -1092,7 +1093,11 @@ private fun GuideChannelRow(
                             if (rowState.failed) {
                                 runCatching { retryFR.requestFocus() }
                                 true
-                            } else false
+                            } else {
+                                // Nothing beside the row: Right goes into its programmes, as the hint says.
+                                if (!focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right) && !progs.isNullOrEmpty()) onEnterCell()
+                                true
+                            }
                         }
                         else -> false
                     }
