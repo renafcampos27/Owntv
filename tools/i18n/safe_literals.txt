@@ -437,7 +437,7 @@
 1	technical	app/src/main/java/tv/own/owntv/features/settings/SettingsGroups.kt	visual_profile
 24	empty	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	\0
 1	preference-key	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	${it.sourceId}:${it.remoteId ?: it.name}
-1	technical	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	FIT
+1	technical	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	FORCE_16_9
 1	log	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	Metadata cache wipe after language change failed: ${it.message}
 1	protocol	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	Network is unreachable
 1	log	app/src/main/java/tv/own/owntv/features/settings/SettingsViewModel.kt	OwnTVHome

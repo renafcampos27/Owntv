@@ -775,12 +775,27 @@ fun SettingsScreen(
     val groupKey = selectedCategory?.first?.key.orEmpty()
     val groupRows = selectedCategory?.second.orEmpty()
     val advancedExpanded = groupKey in expandedAdvanced
-    val selectedRows = groupRows.filter { advancedExpanded || it.key !in advancedKeys } +
-        if (groupRows.any { it.key in advancedKeys }) listOf(RootRow(
+    // The advanced rows open right under their button, so the cursor stays where it was and what
+    // appeared is in one place instead of scattered among the everyday rows.
+    val everydayRows = groupRows.filter { it.key !in advancedKeys }
+    val advancedRows = groupRows.filter { it.key in advancedKeys }
+    var revealAdvanced by remember { mutableStateOf(false) }
+    val selectedRows = everydayRows +
+        if (advancedRows.isNotEmpty()) listOf(RootRow(
             key = "advanced_$groupKey", tone = TileTone.SECONDARY, icon = OwnTVIcon.MENU,
             title = if (advancedExpanded) advancedHideLabel else advancedLabel,
-            onClick = { expandedAdvanced = if (advancedExpanded) expandedAdvanced - groupKey else expandedAdvanced + groupKey },
-        )) else emptyList()
+            onClick = {
+                revealAdvanced = !advancedExpanded
+                expandedAdvanced = if (advancedExpanded) expandedAdvanced - groupKey else expandedAdvanced + groupKey
+            },
+        )) + (if (advancedExpanded) advancedRows else emptyList()) else emptyList()
+    LaunchedEffect(revealAdvanced) {
+        if (!revealAdvanced) return@LaunchedEffect
+        withFrameNanos { }
+        // Bring the button to the top, so the rows it opened are on screen below it.
+        runCatching { listState.animateScrollToItem(everydayRows.size) }
+        revealAdvanced = false
+    }
     // Which column has the cursor, so the sheet's count tag can go accent and say so.
     var sheetFocused by remember { mutableStateOf(false) }
     // Requester on the *selected* category, so a directional entry from the sidebar lands on the
@@ -838,7 +853,10 @@ fun SettingsScreen(
                 if (savedIndex < listState.layoutInfo.totalItemsCount) listState.scrollToItem(savedIndex, savedOffset)
             }
             if (searchQuery.isBlank() && group != null) {
-                val index = categories[group].second.filter { it.key !in advancedKeys || categories[group].first.key in expandedAdvanced }.indexOfFirst { it.key == key }
+                val (advanced, everyday) = categories[group].second.partition { it.key in advancedKeys }
+                // Advanced rows sit after the everyday ones and the button that opens them.
+                val index = everyday.indexOfFirst { it.key == key }.takeIf { it >= 0 }
+                    ?: advanced.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { everyday.size + 1 + it } ?: -1
                 if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
                     runCatching { listState.scrollToItem(index) }
                 }

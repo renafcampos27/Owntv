@@ -3,7 +3,7 @@
     <string name="settings_live_buffer_seconds">%1$d s</string>
     <string name="settings_live_buffer_automatic">Automático</string>
     <string name="settings_live_initial_buffer_title">Buffer inicial</string>
-    <string name="settings_live_initial_buffer_description">Objetivo inicial de conteúdo: automático ou entre 2 e 10 segundos. O reprodutor pode iniciar antes devido ao atraso do direto ou aos limites de memória. Aplica-se na próxima abertura de um canal.</string>
+    <string name="settings_live_initial_buffer_description">Objetivo inicial de conteúdo: automático ou entre 2 e 10 segundos. O leitor pode iniciar antes devido ao atraso do direto ou aos limites de memória. Aplica-se na próxima abertura de um canal.</string>
     <string name="settings_live_initial_buffer_sources">Buffer inicial por lista</string>
     <string name="settings_live_initial_buffer_sources_description">Definir o buffer inicial de cada lista ou seguir a definição global. Aplica-se na próxima abertura de um canal.</string>
     <string name="settings_live_restart_title">Retoma após buffering</string>
@@ -23,7 +23,7 @@
     <string name="settings_live_reserve_maximum">Limiar superior de carregamento</string>
     <string name="settings_live_reserve_range">%1$d–%2$d s</string>
     <string name="settings_live_offset_title">Atraso face ao direto</string>
-    <string name="settings_live_offset_description">Atraso do direto para ExoPlayer/HLS, independente da reserva. Automático segue o HLS; outros reprodutores usam o valor da origem. Aplica-se na próxima abertura de um canal.</string>
+    <string name="settings_live_offset_description">Atraso do direto para ExoPlayer/HLS, independente da reserva. Automático segue o HLS; outros leitores usam o valor da origem. Aplica-se na próxima abertura de um canal.</string>
     <string name="settings_live_offset_sources">Atraso face ao direto por lista</string>
     <string name="settings_live_offset_sources_description">Definir o atraso pretendido de cada lista ou seguir a definição global. Aplica-se na próxima abertura de um canal.</string>
     <string name="settings_live_offset_automatic">Automático (HLS)</string>

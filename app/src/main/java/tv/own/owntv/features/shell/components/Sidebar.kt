@@ -310,7 +310,10 @@ private fun ProfileCard(
     if (!expanded) {
         // Fixed nav: just the avatar — click opens the profile switcher ("who's watching"), long-press
         // changes the avatar picture. Pinned top-left, always in the same spot.
-        AvatarButton(avatarId = avatarId, avatarPath = avatarPath, sizeDp = 56, onClick = onSwitchProfile, onLongClick = onPickAvatar)
+        AvatarButton(
+            avatarId = avatarId, avatarPath = avatarPath, sizeDp = 56, onClick = onSwitchProfile, onLongClick = onPickAvatar,
+            label = stringResource(CoreR.string.common_switch_profile),
+        )
         return
     }
 
@@ -383,7 +386,11 @@ private fun ProfileCard(
 }
 
 @Composable
-private fun AvatarButton(avatarId: Int, avatarPath: String, sizeDp: Int, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+private fun AvatarButton(
+    avatarId: Int, avatarPath: String, sizeDp: Int, onClick: () -> Unit, onLongClick: (() -> Unit)? = null,
+    /** What the button does, shown beside it while it has the cursor. */
+    label: String? = null,
+) {
     FocusableSurface(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -395,7 +402,8 @@ private fun AvatarButton(avatarId: Int, avatarPath: String, sizeDp: Int, onClick
         selectedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
         contentAlignment = Alignment.Center,
         surface = GlassSurface.SIDEBAR,
-    ) { _ ->
+    ) { focused ->
+        if (focused && label != null) NavLabel(label)
         OwnTVAvatar(avatarId = avatarId, imagePath = avatarPath, modifier = Modifier.size((sizeDp - 4).dp))
     }
 }
@@ -444,6 +452,8 @@ private fun NavItem(
             focused = focused,
         )
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // The rail shows icons only, so the item under the cursor says its name beside it.
+            if (focused) NavLabel(stringResource(section.labelRes))
             // A separate 3 dp marker stays readable after focus moves away, in solid and glass modes.
             NavAccentBar(visible = ladder.showAccentBar, height = 22.dp)
             Box(
@@ -498,6 +508,45 @@ private fun NavItem(
                 )
             }
         }
+    }
+}
+
+/** Name of the rail item under the cursor, drawn outside the rail so the rail itself never resizes. */
+@Composable
+private fun NavLabel(text: String) {
+    val colors = OwnTVTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+    val position = remember(gap) {
+        object : androidx.compose.ui.window.PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect,
+                windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                popupContentSize: androidx.compose.ui.unit.IntSize,
+            ) = androidx.compose.ui.unit.IntOffset(
+                if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) anchorBounds.left - gap - popupContentSize.width
+                else anchorBounds.right + gap,
+                anchorBounds.top + (anchorBounds.height - popupContentSize.height) / 2,
+            )
+        }
+    }
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = position,
+        // Never takes the cursor: it only names the item that has it.
+        properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurface,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(shape)
+                .background(colors.surfaceContainerHigh)
+                .border(1.dp, colors.focusBorder, shape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 

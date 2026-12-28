@@ -727,7 +727,7 @@ class SettingsViewModel(
         }
     }
 
-    val defaultZoom: StateFlow<String> = settings.defaultZoom.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "FIT")
+    val defaultZoom: StateFlow<String> = settings.channelDefaultZoom.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "FORCE_16_9")
     fun setDefaultZoom(name: String) { viewModelScope.launch { settings.setDefaultZoom(name) } }
 
     // Subtitle appearance (#96) — while subtitleStyleEnabled is false the other four are inert, and

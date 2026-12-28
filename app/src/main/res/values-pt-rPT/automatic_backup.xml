@@ -7,7 +7,7 @@
     <string name="automatic_backup_yearly">Uma vez por ano</string>
     <string name="automatic_backup_description">Backups completos e encriptados dos perfis escolhidos, listas e definições. Guarda os três backups automáticos mais recentes.</string>
     <string name="automatic_backup_setup_required">A predefinição é a cada 6 meses. Escolhe a pasta, os perfis e a palavra-passe para ativar o agendamento.</string>
-    <string name="automatic_backup_manual_status">Backups automáticos desligados. Podes criar um backup manualmente.</string>
+    <string name="automatic_backup_manual_status">Backups automáticos desligados. Pode criar um backup manualmente.</string>
     <string name="automatic_backup_next">Próximo backup: %1$s. O Android pode adiá-lo até o dispositivo estar disponível.</string>
     <string name="automatic_backup_last">Último backup automático: %1$s</string>
     <string name="automatic_backup_failed">O backup precisa de atenção. Verifica a pasta e o acesso ao armazenamento, ou configura novamente.</string>

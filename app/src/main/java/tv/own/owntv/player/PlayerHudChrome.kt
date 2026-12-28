@@ -314,7 +314,7 @@ internal fun CenterControls(
 @Composable
 internal fun BottomBar(
     player: PlaybackEngine, isLive: Boolean, position: () -> Long, duration: Long,
-    volume: Int, audioCount: Int, subCount: Int, zoomMode: ZoomMode, speedLabel: String,
+    volume: Int, audioCount: Int, subCount: Int, zoomChanged: Boolean, speedLabel: String,
     scrubContextKey: Any?, scrubWindowSec: (() -> Int)?,
     onScrubLive: ((Int) -> Unit)?, timeshiftOffset: () -> Int?, onGoToLive: (() -> Unit)?, onOpenJumpBack: (() -> Unit)?,
     liveProgrammes: List<LiveProgramme> = emptyList(),
@@ -438,7 +438,7 @@ internal fun BottomBar(
                         // Aspect/zoom works in every mode now — direct mode resizes the surface view
                         // itself (see MpvVideoSurface), GL mode scales internally.
                         PlayerControl.ASPECT ->
-                            CtrlButton(OwnTVIcon.ASPECT, active = zoomMode != ZoomMode.FIT, label = stringResource(CoreR.string.player_tool_aspect)) { onOpenDialog(HudDialog.ZOOM) }
+                            CtrlButton(OwnTVIcon.ASPECT, active = zoomChanged, label = stringResource(CoreR.string.player_tool_aspect)) { onOpenDialog(HudDialog.ZOOM) }
                         // Record what is already on screen. Present only when the setting is on, so
                         // it never needs to explain itself here — the trade-off was accepted when it
                         // was enabled (D3). Tinted while running, and the label flips, because

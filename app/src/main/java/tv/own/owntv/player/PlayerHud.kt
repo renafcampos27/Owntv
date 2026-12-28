@@ -792,7 +792,7 @@ fun PlayerHud(
                 BottomBar(
                     player = player, isLive = isLive, position = { position.value + archiveOffsetMs }, duration = duration,
                     archiveOffsetMs = archiveOffsetMs,
-                    volume = volume, audioCount = audioCount, subCount = subCount, zoomMode = zoomMode,
+                    volume = volume, audioCount = audioCount, subCount = subCount, zoomChanged = zoomMode != player.startZoom,
                     speedLabel = formatSpeed(speed),
                     scrubContextKey = directTuneContextKey, scrubWindowSec = jumpBackWindowSec,
                     onScrubLive = onScrubLive, timeshiftOffset = timeshiftOffset, onGoToLive = onGoToLive,
