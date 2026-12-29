@@ -76,7 +76,7 @@ fun StorageBrowser(
         onDismissRequest = onDismiss,
         dismissOnBackPress = false,
     ) {
-        tv.own.owntv.ui.theme.PopupFontTheme(fontScale = 0.72f) {
+        tv.own.owntv.ui.theme.PopupFontTheme(fontScale = 1f) {
             StorageBrowserContent(title, mode, onPick, onDismiss, fileExtensions)
         }
     }
@@ -122,7 +122,7 @@ private fun StorageBrowserContent(
     Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
         // scroll = false: the listing below is a height-capped LazyColumn, which cannot nest inside
         // dialogPanel's own vertical scroll.
-        Column(Modifier.dialogPanel(width = 270.dp, corner = 16.dp, padding = 14.dp, scroll = false)) {
+        Column(Modifier.dialogPanel(width = 560.dp, corner = 16.dp, padding = 20.dp, scroll = false)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(current?.absolutePath ?: stringResource(CoreR.string.setup_pick_location), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -160,7 +160,7 @@ private fun StorageBrowserContent(
             }
 
             // Cap the list to the screen (minus dialog chrome) so the footer buttons stay reachable.
-            val listMax = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - 200.dp).coerceIn(140.dp, 200.dp)
+            val listMax = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - 200.dp).coerceIn(140.dp, 280.dp)
             LazyColumn(Modifier.heightIn(max = listMax).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (dir == null) {
                     if (!hasAccess) {

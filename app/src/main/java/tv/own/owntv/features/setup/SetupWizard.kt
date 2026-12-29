@@ -147,6 +147,7 @@ fun Onboarding(firstRun: Boolean, onDone: (Long?) -> Unit, onCancel: () -> Unit,
                 initial = null,
                 onConfirm = { name, avatar, kids, pin -> vm.createProfile(name.ifBlank { defaultProfileName }, avatar, kids, pin) { step = Step.ADD_CONTENT } },
                 onDismiss = { if (firstRun) step = Step.SETUP_CHOICE else onCancel() },
+                suggestedName = if (firstRun) defaultProfileName else "",
             )
             Step.ADD_CONTENT -> AddContentScreen(
                 hasExisting = existing.isNotEmpty(),

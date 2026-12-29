@@ -223,9 +223,8 @@ fun MoreScreen(
             )
         }
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
-        // 294 dp is the design width, but at 150% UI Zoom the whole panel is not much wider than
-        // that — so it gives way rather than squeezing the pane into a strip. Settings' own rule.
-        val spineWidth = minOf(SettingsSkin.SpineWidth, maxWidth * 0.34f)
+        // Wide enough for the longest title beside its badge; at a large UI Zoom it gives way to the pane.
+        val spineWidth = minOf(400.dp, maxWidth * 0.44f)
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

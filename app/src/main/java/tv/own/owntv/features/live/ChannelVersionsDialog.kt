@@ -2,11 +2,6 @@ package tv.own.owntv.features.live
 
 import tv.own.owntv.core.R as CoreR
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.Alignment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.focusGroup
@@ -25,6 +20,7 @@ import androidx.tv.material3.Text
 import tv.own.owntv.core.customize.CustomizeKeys
 import tv.own.owntv.core.database.entity.ChannelEntity
 import tv.own.owntv.ui.components.*
+import tv.own.owntv.ui.theme.OwnTVTheme
 
 /** On-demand local catalogue lookup; editing priority never opens a stream. */
 @Composable
@@ -84,11 +80,11 @@ internal fun ChannelVersionsDialog(
                 if (runCatching { target.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             }
         }
-        Column(Modifier.dialogPanel(width = 680.dp).background(Color(0xFF141D29), RoundedCornerShape(20.dp)).longPressMenuGuard().trapAllFocusExit().focusGroup()) {
-            Text(stringResource(CoreR.string.channel_versions_title), color = Color.White, style = MaterialTheme.typography.titleLarge)
-            Text(channel.name, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.dialogPanel(width = 680.dp).longPressMenuGuard().trapAllFocusExit().focusGroup()) {
+            Text(stringResource(CoreR.string.channel_versions_title), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.titleLarge)
+            Text(channel.name, color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodyMedium)
             if (!playOnly) Text(stringResource(if (settings.prioritizeChannelVersions) CoreR.string.channel_versions_active else CoreR.string.channel_versions_inactive),
-                color = Color.White, style = MaterialTheme.typography.bodySmall)
+                color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 VersionButton(stringResource(if (playOnly) CoreR.string.content_close else CoreR.string.common_cancel), onClick = onDismiss, modifier = Modifier.focusRequester(closeFocus), enabled = !saving)
@@ -113,12 +109,12 @@ internal fun ChannelVersionsDialog(
                     }, enabled = !saving && !loading && rows != null && !loadFailed)
                 }
             }
-            if (!playOnly) Text(stringResource(tv.own.owntv.R.string.ui_versions_draft), color = Color.White, style = MaterialTheme.typography.bodySmall)
-            if (saveFailed) Text(stringResource(tv.own.owntv.R.string.ui_save_failed), color = Color.White)
+            if (!playOnly) Text(stringResource(tv.own.owntv.R.string.ui_versions_draft), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodySmall)
+            if (saveFailed) Text(stringResource(tv.own.owntv.R.string.ui_save_failed), color = OwnTVTheme.colors.onSurface)
             if (loadFailed) VersionButton(stringResource(CoreR.string.common_retry), onClick = { reload++ }, enabled = !saving)
             Spacer(Modifier.height(12.dp))
-            if (versions == null) Text(stringResource(if (loadFailed) tv.own.owntv.R.string.ui_load_failed else CoreR.string.channel_versions_loading), color = Color.White)
-            else if (versions.isEmpty()) Text(stringResource(CoreR.string.channel_versions_empty), color = Color.White)
+            if (versions == null) Text(stringResource(if (loadFailed) tv.own.owntv.R.string.ui_load_failed else CoreR.string.channel_versions_loading), color = OwnTVTheme.colors.onSurface)
+            else if (versions.isEmpty()) Text(stringResource(CoreR.string.channel_versions_empty), color = OwnTVTheme.colors.onSurface)
             else LazyColumn(Modifier.heightIn(max = 340.dp), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(versions, key = { _, item -> item.id }) { index, item ->
                     if (playOnly) {
@@ -136,8 +132,8 @@ internal fun ChannelVersionsDialog(
                         else -> 0
                     }
                     Column {
-                        Text(stringResource(CoreR.string.channel_versions_position, index + 1, item.name), color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                        if (hidden) Text(stringResource(CoreR.string.channel_versions_hidden), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(CoreR.string.channel_versions_position, index + 1, item.name), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+                        if (hidden) Text(stringResource(CoreR.string.channel_versions_hidden), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             VersionButton(stringResource(CoreR.string.content_downloads_play), onClick = { onPlay(item) }, modifier = if (targetButton == 0 && !hidden) Modifier.focusRequester(itemFocus) else Modifier, enabled = !hidden && !saving)
                             VersionButton(stringResource(CoreR.string.channel_versions_up), modifier = if (targetButton == -1) Modifier.focusRequester(itemFocus) else Modifier, enabled = !saving && index > 0,
@@ -197,15 +193,7 @@ internal fun reconcileVersionDraft(
 
 @Composable
 private fun VersionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    FocusableSurface(onClick = onClick, modifier = modifier, enabled = enabled,
-        focusedContainerColor = Color(0xFF24548B), unfocusedContainerColor = Color(0xFF263344),
-        showFocusBorder = false, focusedScale = 1f, glowElevation = 0) { focused ->
-        Box(Modifier.border(if (focused) 2.dp else 1.dp,
-            if (focused) Color.White else Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-            Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.4f), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
+    OwnTVButton(label, onClick = onClick, modifier = modifier, enabled = enabled, style = OwnTVButtonStyle.SECONDARY)
 }
 
 @Composable
@@ -231,17 +219,17 @@ private fun AddChannelVersionDialog(channel: ChannelEntity, vm: LiveViewModel, o
                 if (runCatching { searchFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             }
         }
-        Column(Modifier.dialogPanel(width = 680.dp).background(Color(0xFF141D29), RoundedCornerShape(20.dp))
+        Column(Modifier.dialogPanel(width = 680.dp)
             .trapAllFocusExit().focusGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(CoreR.string.channel_versions_add), color = Color.White, style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(CoreR.string.channel_versions_add_hint), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(CoreR.string.channel_versions_add), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(CoreR.string.channel_versions_add_hint), color = OwnTVTheme.colors.onSurface, style = MaterialTheme.typography.bodyMedium)
             SearchBar(query, { query = it }, modifier = Modifier.fillMaxWidth().focusRequester(searchFocus), surface = null)
             VersionButton(stringResource(CoreR.string.content_close), onDismiss, enabled = !isAdding)
             if (failed) {
-                Text(stringResource(tv.own.owntv.R.string.ui_load_failed), color = Color.White)
+                Text(stringResource(tv.own.owntv.R.string.ui_load_failed), color = OwnTVTheme.colors.onSurface)
                 VersionButton(stringResource(CoreR.string.common_retry), onClick = { retry++ })
-            } else if (candidates != null && candidates.isNullOrEmpty()) Text(stringResource(CoreR.string.channel_versions_empty), color = Color.White)
-            if (candidates == null) Text(stringResource(CoreR.string.channel_versions_loading), color = Color.White)
+            } else if (candidates != null && candidates.isNullOrEmpty()) Text(stringResource(CoreR.string.channel_versions_empty), color = OwnTVTheme.colors.onSurface)
+            if (candidates == null) Text(stringResource(CoreR.string.channel_versions_loading), color = OwnTVTheme.colors.onSurface)
             else LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(candidates.orEmpty(), key = { _, item -> item.id }) { _, item ->
                     VersionButton(item.name, onClick = {

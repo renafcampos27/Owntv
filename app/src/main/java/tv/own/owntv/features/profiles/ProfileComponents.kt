@@ -155,9 +155,11 @@ internal fun ProfileEditorDialog(
     onConfirm: (name: String, avatarId: Int, isKids: Boolean, pin: String?) -> Unit,
     onDismiss: () -> Unit,
     takenNames: Set<String> = emptySet(),
+    /** Name already filled in for a new profile, so the first one can be created without typing. */
+    suggestedName: String = "",
 ) {
     val colors = OwnTVTheme.colors
-    var name by remember { mutableStateOf(initial?.name ?: "Renato") }
+    var name by remember { mutableStateOf(initial?.name ?: suggestedName) }
     var avatarId by remember { mutableIntStateOf(initial?.avatarId ?: -1) } // Phase 7 — new profiles default to no-avatar
     var isKids by remember { mutableStateOf(initial?.isKids ?: false) }
     var pin by remember { mutableStateOf("") }

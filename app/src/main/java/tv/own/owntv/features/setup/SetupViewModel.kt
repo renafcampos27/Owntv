@@ -62,7 +62,7 @@ class SetupViewModel(
         } }
     }
     val lastDraft: SourceEntity? get() = importer.lastDraft
-    val draftAutoRefresh get() = if (importer.lastDraft == null) PlaylistRefresh.OFF else importer.draftAutoRefresh
+    val draftAutoRefresh get() = if (importer.lastDraft == null) PlaylistRefresh.DEFAULT else importer.draftAutoRefresh
     val state: StateFlow<SourceImporter.ImportState> = importer.state
     val progress = importer.progress
 
@@ -110,7 +110,7 @@ class SetupViewModel(
         password: String,
         userAgent: String = "",
         epgUrl: String = "",
-        autoRefresh: PlaylistRefresh = PlaylistRefresh.OFF,
+        autoRefresh: PlaylistRefresh = PlaylistRefresh.DEFAULT,
         live: SyncScopeChoice = SyncScopeChoice.Now,
         movies: SyncScopeChoice = SyncScopeChoice.Now,
         series: SyncScopeChoice = SyncScopeChoice.Now,
@@ -128,7 +128,7 @@ class SetupViewModel(
         deviceId2: String = "",
         signature: String = "",
         userAgent: String = "",
-        autoRefresh: PlaylistRefresh = PlaylistRefresh.OFF,
+        autoRefresh: PlaylistRefresh = PlaylistRefresh.DEFAULT,
         live: SyncScopeChoice = SyncScopeChoice.Now,
         movies: SyncScopeChoice = SyncScopeChoice.Later,
         series: SyncScopeChoice = SyncScopeChoice.Later,
@@ -139,7 +139,7 @@ class SetupViewModel(
         )
     }
 
-    fun startM3u(name: String, url: String, userAgent: String = "", epgUrl: String = "", autoRefresh: PlaylistRefresh = PlaylistRefresh.OFF) =
+    fun startM3u(name: String, url: String, userAgent: String = "", epgUrl: String = "", autoRefresh: PlaylistRefresh = PlaylistRefresh.DEFAULT) =
         runImport { importer.m3u(name, url, userAgent, epgUrl, autoRefresh) }
 
     /**

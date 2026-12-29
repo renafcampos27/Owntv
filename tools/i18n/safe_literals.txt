@@ -258,8 +258,7 @@
 1	log	app/src/main/java/tv/own/owntv/features/movies/MovieViewModel.kt	saveProgressNow progress save failed movieId=${m.id} profile=$pid
 1	log	app/src/main/java/tv/own/owntv/features/movies/MovieViewModel.kt	stalker VOD reconnect resolve failed movieId=${movie.id}
 2	log	app/src/main/java/tv/own/owntv/features/movies/MovieViewModel.kt	stalker resolve failed movieId=${movie.id}
-3	empty	app/src/main/java/tv/own/owntv/features/profiles/ProfileComponents.kt	\0
-1	technical	app/src/main/java/tv/own/owntv/features/profiles/ProfileComponents.kt	Renato
+4	empty	app/src/main/java/tv/own/owntv/features/profiles/ProfileComponents.kt	\0
 1	technical	app/src/main/java/tv/own/owntv/features/recordings/RecordingOpenSelection.kt	Superseded recording choice
 1	technical	app/src/main/java/tv/own/owntv/features/recordings/RecordingPresentation.kt	%d:%02d
 1	technical	app/src/main/java/tv/own/owntv/features/recordings/RecordingPresentation.kt	%d:%02d:%02d
@@ -559,7 +558,7 @@
 9	empty	app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt	\0
 2	preference-key	app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt	setup_profile_id
 2	protocol	app/src/main/java/tv/own/owntv/features/setup/SetupViewModel.kt	setup_source_id
-1	empty	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	\0
+2	empty	app/src/main/java/tv/own/owntv/features/setup/SetupWizard.kt	\0
 14	empty	app/src/main/java/tv/own/owntv/features/setup/SourceDraftViewModel.kt	\0
 4	empty	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	\0
 2	protocol	app/src/main/java/tv/own/owntv/features/shell/OwnTVShell.kt	Action

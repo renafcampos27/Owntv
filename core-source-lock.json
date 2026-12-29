@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "archive": "vendor/owntv-core-source-e1ca2cf8cd4b6f684a9ab0e05251a6146c02270b6882f1131a19538d32dc2f1c.zip",
-  "sha256": "e1ca2cf8cd4b6f684a9ab0e05251a6146c02270b6882f1131a19538d32dc2f1c",
+  "archive": "vendor/owntv-core-source-60be58c2b766e742b60fa9c6162363815a28692393183248493306e16677a088.zip",
+  "sha256": "60be58c2b766e742b60fa9c6162363815a28692393183248493306e16677a088",
   "version": "1.0.57-own.20261011",
-  "files": 1183,
+  "files": 1184,
   "description": "Customized TV Core source snapshot; not an upstream release equivalence claim"
 }

@@ -74,6 +74,7 @@ import tv.own.owntv.features.settings.SourceTestUi
 import tv.own.owntv.core.repository.SourceTester
 import tv.own.owntv.core.setup.MAG_USER_AGENTS
 import tv.own.owntv.core.setup.displayText
+import tv.own.owntv.core.settings.LiveInitialFormat
 import tv.own.owntv.core.settings.PlaylistAutoRefresh
 import tv.own.owntv.core.settings.PlaylistRefresh
 import tv.own.owntv.core.settings.SettingsRepository
@@ -126,7 +127,7 @@ fun AddSourceScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     initial: SourceEntity? = null,
-    initialAutoRefresh: PlaylistRefresh = PlaylistRefresh.OFF,
+    initialAutoRefresh: PlaylistRefresh = PlaylistRefresh.DEFAULT,
     initialIsDefault: Boolean = false,
     showDefaultToggle: Boolean = true,
     // Stalker portal (plan Phase B). Null = the Stalker option is hidden (e.g. the setup wizard).
@@ -149,6 +150,7 @@ fun AddSourceScreen(
     val colors = OwnTVTheme.colors
     val editing = initial != null && initial.id > 0
     val settings: SettingsRepository = koinInject()
+    val liveFormat by settings.liveInitialFormat.collectAsStateWithLifecycle(initialValue = LiveInitialFormat.DEFAULT)
     val profile by settings.activeProfileId.collectAsStateWithLifecycle(initialValue = null)
     // Only this random identifier is saved; URLs, credentials and draft fields stay in memory.
     val formToken = rememberSaveable(initial?.id) { java.util.UUID.randomUUID().toString() }
@@ -532,7 +534,8 @@ fun AddSourceScreen(
             // user_info.allowed_output_formats, so gating the row on it would hide the option on a
             // fresh install entirely. Detection only refines the wording below — it never disables the
             // toggle, because a panel that under-reports its formats must not veto the user's choice.
-            if (kind == SourceKind.XTREAM) {
+            // Only where it decides anything: with HLS first (the default) every channel already asks for it.
+            if (kind == SourceKind.XTREAM && liveFormat == LiveInitialFormat.TS_FIRST) {
                 Spacer(Modifier.height(16.dp))
                 OwnTVButton(
                     label = stringResource(

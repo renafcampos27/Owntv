@@ -124,21 +124,18 @@ class ShellViewModel(
             val pid = currentProfileId() ?: return@launch
             // --- Playlist sources ---
             val playlistModes = settings.playlistAutoRefresh.first()
-            if (playlistModes.isNotEmpty()) {
-                val sources = sourceRepository.observeSources(pid).first()
-                sources.forEach { source ->
-                    val mode = playlistModes[source.id] ?: PlaylistRefresh.OFF
-                    if (shouldRefresh(mode, source.lastSyncAt, nowMs, includeStartup)) {
-                        val counts = importFinalizer.contentCounts(source.id)
-                        Log.d(TAG, "checkAutoRefresh playlist sourceId=${source.id} mode=$mode — enqueuing")
-                        catalogSyncScheduler.enqueueSync(
-                            source.id,
-                            reason = "auto_refresh",
-                            contentTypes = tv.own.owntv.core.sync.SyncContentTypes.enabledOf(source),
-                            baseItemCount = counts.channels + counts.movies + counts.series,
-                            policy = ExistingWorkPolicy.KEEP,
-                        )
-                    }
+            sourceRepository.observeSources(pid).first().forEach { source ->
+                val mode = playlistModes[source.id] ?: PlaylistRefresh.DEFAULT
+                if (shouldRefresh(mode, source.lastSyncAt, nowMs, includeStartup)) {
+                    val counts = importFinalizer.contentCounts(source.id)
+                    Log.d(TAG, "checkAutoRefresh playlist sourceId=${source.id} mode=$mode — enqueuing")
+                    catalogSyncScheduler.enqueueSync(
+                        source.id,
+                        reason = "auto_refresh",
+                        contentTypes = tv.own.owntv.core.sync.SyncContentTypes.enabledOf(source),
+                        baseItemCount = counts.channels + counts.movies + counts.series,
+                        policy = ExistingWorkPolicy.KEEP,
+                    )
                 }
             }
             // --- EPG sources ---
