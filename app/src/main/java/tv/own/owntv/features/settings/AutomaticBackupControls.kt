@@ -138,7 +138,7 @@ private fun AutomaticBackupConfigurationDialog(saving: Boolean, failed: Boolean,
         BackHandler { if (!saving) onDismiss() }
         val colors = OwnTVTheme.colors
         Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
-            Column(Modifier.dialogPanel(width = 620.dp, padding = 24.dp).verticalScroll(rememberScrollState()),
+            Column(Modifier.dialogPanel(width = 620.dp, padding = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.automatic_backup_configure), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
                 Text(stringResource(R.string.automatic_backup_password_note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)

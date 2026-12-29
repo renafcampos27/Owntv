@@ -444,7 +444,7 @@ private fun BackupPasswordDialog(
 
     Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
         Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.88f).dp)
-            .dialogPanel(width = 560.dp, padding = 28.dp).verticalScroll(rememberScrollState())) {
+            .dialogPanel(width = 560.dp, padding = 28.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
             Spacer(Modifier.height(12.dp))
             Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)

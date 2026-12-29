@@ -33,7 +33,7 @@ fun SortChip(
     playlistLabel: String? = null,
 ) {
     val colors = OwnTVTheme.colors
-    val resolvedPlaylistLabel = playlistLabel ?: stringResource(CoreR.string.settings_sort_playlist)
+    val resolvedPlaylistLabel = playlistLabel ?: stringResource(tv.own.owntv.R.string.live_sort_playlist)
     FocusableSurface(
         onClick = onToggle,
         // Same height + pill shape as SearchBar so the two read as one row of controls.

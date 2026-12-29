@@ -44,7 +44,7 @@ internal fun BackupProtectionReviewDialog(
     OwnTVPopup(onDismissRequest = onDismiss) {
         Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup().cancelPendingFocusOnInput(focusGuard), contentAlignment = Alignment.Center) {
             Column(Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.88f).dp)
-                .dialogPanel(width = 640.dp, padding = 24.dp).verticalScroll(rememberScrollState()),
+                .dialogPanel(width = 640.dp, padding = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.backup_phase1_protection_title), color = colors.onSurface,
                     style = MaterialTheme.typography.titleLarge)

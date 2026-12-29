@@ -152,7 +152,7 @@ internal val LocalSettingsRowTone = staticCompositionLocalOf { TileTone.PRIMARY 
 private fun Toned(tone: TileTone, content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalSettingsRowTone provides tone, content = content)
 
-private enum class SettingsTab { ROOT, RECORDING, LANGUAGE, SOURCES, EPG, PROFILES, BACKUP, LOCAL_SYNC, VIDEO, CUSTOMIZE, HOME, NETWORK, DNS, NAV_MENU, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS }
+private enum class SettingsTab { ROOT, RECORDING, LANGUAGE, SOURCES, EPG, PROFILES, BACKUP, LOCAL_SYNC, VIDEO, CUSTOMIZE, HOME, NETWORK, DNS, NAV_MENU, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, CHANNEL_VERSIONS, AUTO_START }
 
 @Composable
 internal fun surroundModeLabel(mode: SurroundMode): String = stringResource(
@@ -463,6 +463,8 @@ fun SettingsScreen(
         SettingsTab.NETWORK -> { Toned(TileTone.SECONDARY) { tv.own.owntv.features.settings.NetworkSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
         SettingsTab.DNS -> { Toned(TileTone.SECONDARY) { tv.own.owntv.features.settings.DnsSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
         SettingsTab.NAV_MENU -> { tv.own.owntv.features.settings.NavMenuSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, initialEntry = navEntry); return }
+        SettingsTab.CHANNEL_VERSIONS -> { tv.own.owntv.features.settings.NavMenuSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, initialEntry = navEntry, page = tv.own.owntv.features.settings.NavSettingsPage.VERSIONS); return }
+        SettingsTab.AUTO_START -> { tv.own.owntv.features.settings.NavMenuSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, page = tv.own.owntv.features.settings.NavSettingsPage.START); return }
         SettingsTab.CH_NAV -> { tv.own.owntv.features.settings.ChNavSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier); return }
         SettingsTab.CONTENT_MENUS -> { tv.own.owntv.features.settings.ContentMenuSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier); return }
             SettingsTab.PANEL_WIDTH -> { tv.own.owntv.features.settings.PanelWidthSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier); return }
@@ -497,6 +499,12 @@ fun SettingsScreen(
             title = stringResource(CoreR.string.settings_playlists), desc = stringResource(CoreR.string.settings_playlists_description),
             focus = rowFocus.getValue(SettingsTab.SOURCES),
             onClick = { open(SettingsTab.SOURCES) },
+        ),
+        RootRow(
+            tabRowKey(SettingsTab.CHANNEL_VERSIONS), TileTone.PRIMARY, OwnTVIcon.LIVE_TV,
+            title = stringResource(R.string.settings_versions_page), desc = stringResource(R.string.settings_versions_page_description),
+            focus = rowFocus.getValue(SettingsTab.CHANNEL_VERSIONS),
+            onClick = { open(SettingsTab.CHANNEL_VERSIONS) },
         ),
         RootRow(
             tabRowKey(SettingsTab.EPG), TileTone.PRIMARY, OwnTVIcon.EPG,
@@ -727,6 +735,12 @@ fun SettingsScreen(
             chipTone = TileTone.PRIMARY,
             focus = startupRowFocus,
             onClick = { saveScroll(); dialogReturn = startupRowFocus; showStartup = true },
+        ),
+        RootRow(
+            tabRowKey(SettingsTab.AUTO_START), TileTone.SECONDARY, OwnTVIcon.POWER,
+            title = stringResource(R.string.settings_start_page), desc = stringResource(R.string.settings_start_page_description),
+            focus = rowFocus.getValue(SettingsTab.AUTO_START),
+            onClick = { open(SettingsTab.AUTO_START) },
         ),
         RootRow(
             "check_updates", TileTone.PRIMARY, OwnTVIcon.REFRESH,
@@ -1067,14 +1081,17 @@ fun SettingsScreen(
             SettingsSearchEntry(groupLabel(SettingsGroup.GUIDE), stringResource(R.string.catchup_clock_by_playlist), stringResource(R.string.catchup_clock_source_note), OwnTVIcon.CATCHUP, TileTone.SECONDARY) {
                 saveScroll(); dialogReturn = searchFieldFocus; showCatchupSourceClock = true
             },
-            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.channel_versions_group), stringResource(CoreR.string.channel_versions_group_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
-                open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.VERSIONS
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.channel_versions_group), stringResource(CoreR.string.channel_versions_group_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+                open(SettingsTab.CHANNEL_VERSIONS); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.VERSIONS
             },
-            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.channel_versions_priority), stringResource(CoreR.string.channel_versions_priority_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
-                open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.PRIORITY
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(CoreR.string.channel_versions_priority), stringResource(CoreR.string.channel_versions_priority_description), OwnTVIcon.MENU, TileTone.SECONDARY) {
+                open(SettingsTab.CHANNEL_VERSIONS); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.PRIORITY
             },
-            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.channel_recovery_timeout), stringResource(R.string.channel_recovery_timeout_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
-                open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.RECOVERY_TIMEOUT
+            SettingsSearchEntry(groupLabel(SettingsGroup.CHANNELS), stringResource(R.string.channel_recovery_timeout), stringResource(R.string.channel_recovery_timeout_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
+                open(SettingsTab.CHANNEL_VERSIONS); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.RECOVERY_TIMEOUT
+            },
+            SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(R.string.settings_start_page), stringResource(R.string.auto_start_boot) + " " + stringResource(R.string.auto_start_wake), OwnTVIcon.POWER, TileTone.SECONDARY) {
+                open(SettingsTab.AUTO_START)
             },
             SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(R.string.tv_avo_mode_title), stringResource(R.string.tv_avo_mode_description), OwnTVIcon.LIVE_TV, TileTone.SECONDARY) {
                 open(SettingsTab.NAV_MENU); navEntry = tv.own.owntv.features.settings.NavSettingsEntry.TV_AVO
@@ -1146,14 +1163,6 @@ fun SettingsScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = stringResource(CoreR.string.settings_header_hint),
-                    fontSize = 12.sp,
-                    color = colors.outline,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
             }
             if (searchExpanded || searchQuery.isNotBlank()) {
                 // Sized, not stretched: a field spanning the whole header reads as the subject of the
@@ -1214,7 +1223,6 @@ fun SettingsScreen(
                         }
                         .focusGroup(),
                 ) {
-                    item(key = "spine_head") { SpineHeader() }
                     itemsIndexed(categories, key = { _, (g, _) -> g.key }) { i, (group, rows) ->
                         SpineItem(
                             label = group.label,
@@ -1231,7 +1239,6 @@ fun SettingsScreen(
                             },
                         )
                     }
-                    item(key = "spine_foot") { SpineFooter() }
                 }
                 // --- The sheet: ONE container holding the selected group's rows — or, while
                 // searching, every match wherever it lives, with the path it came from.
@@ -1282,6 +1289,15 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .settingsScrollbar(listState)
                                 .onFocusChanged { sheetFocused = it.hasFocus }
+                                // Right from the groups starts at the first row, not at whichever is level with the group.
+                                .focusProperties {
+                                    onEnter = {
+                                        if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Right && !searching) {
+                                            selectedRows.firstOrNull()?.focus?.let { first -> runCatching { first.requestFocus() } }
+                                        }
+                                    }
+                                }
+                                .focusGroup()
                                 // Left is the way back to the groups. Spatial search would normally find
                                 // them, but a full-width row has no neighbour to its left once the ring
                                 // is inside the sheet's own plate — so the sheet says it explicitly.
@@ -3432,7 +3448,7 @@ private fun CatchupTimeDialog(
     ) {
         Column(
             modifier = Modifier.heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.9f)
-                .dialogPanel(width = 480.dp, padding = 28.dp).verticalScroll(rememberScrollState()),
+                .dialogPanel(width = 480.dp, padding = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(stringResource(CoreR.string.settings_catchup), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
@@ -3975,29 +3991,6 @@ internal fun SpineBackRow(from: String, title: String, onBack: () -> Unit, modif
     }
 }
 
-/** The spine's own heading, above the groups. */
-@Composable
-private fun SpineHeader() {
-    val colors = OwnTVTheme.colors
-    Column(modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 12.dp)) {
-        MonoText(
-            stringResource(CoreR.string.settings_spine_eyebrow).uppercase(),
-            10.5.sp,
-            colors.outline,
-            letterSpacing = 1.8.sp,
-        )
-        Text(
-            stringResource(CoreR.string.settings_spine_title),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 7.dp),
-        )
-    }
-}
-
 /**
  * The sheet's own heading: the group the rows below belong to, one line saying what is in it, and the
  * count tag on the right — which goes accent while focus is in the rows, so the sheet says out loud
@@ -4080,26 +4073,6 @@ private fun SearchChip(onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-/** The spine's foot: one quiet line saying the accent you are seeing is following your cursor. */
-@Composable
-private fun SpineFooter() {
-    val colors = OwnTVTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(colors.primary))
-        Text(
-            stringResource(CoreR.string.settings_spine_foot),
-            fontSize = 11.5.sp,
-            color = colors.outline,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -4276,7 +4249,8 @@ private fun SheetRow(
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = colors.onSurfaceVariant,
-                        maxLines = descMaxLines,
+                        // Under the cursor the whole sentence shows; it could not be read anywhere else.
+                        maxLines = if (focused) maxOf(descMaxLines, 5) else descMaxLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 3.dp),
                     )
@@ -4402,7 +4376,7 @@ private fun CatchupSourceClockDialog(vm: SettingsViewModel, onDismiss: () -> Uni
     LaunchedEffect(sourceId) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
         Column(Modifier.heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.9f)
-            .dialogPanel(width = 480.dp, padding = 24.dp).verticalScroll(rememberScrollState()),
+            .dialogPanel(width = 480.dp, padding = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(source?.name ?: stringResource(R.string.catchup_clock_by_playlist),
                 style = MaterialTheme.typography.titleLarge, color = colors.onSurface)

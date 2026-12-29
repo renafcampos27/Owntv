@@ -18,7 +18,7 @@ internal enum class SettingsGroup(
 ) {
     CHANNELS(
         "group_channels", R.string.settings_group_channels_new, R.string.settings_group_channels_hint, OwnTVIcon.PLAYLIST,
-        setOf("tab_SOURCES", "tab_CUSTOMIZE", "browsing_lists", "tab_CONTENT_MENUS", "tab_CH_NAV"),
+        setOf("tab_SOURCES", "tab_CHANNEL_VERSIONS", "tab_CUSTOMIZE", "browsing_lists", "tab_CONTENT_MENUS", "tab_CH_NAV"),
     ),
     GUIDE(
         "group_guide", R.string.settings_group_guide_new, R.string.settings_group_guide_hint, OwnTVIcon.EPG,
@@ -38,7 +38,7 @@ internal enum class SettingsGroup(
     SYSTEM(
         "group_system", R.string.settings_group_system_new, R.string.settings_group_system_hint, OwnTVIcon.INFO,
         setOf(
-            "tab_PROFILES", "tab_LANGUAGE", "app_startup", "tab_NETWORK", "tab_DNS", "session_diagnostics",
+            "tab_PROFILES", "tab_LANGUAGE", "app_startup", "tab_AUTO_START", "tab_NETWORK", "tab_DNS", "session_diagnostics",
             "check_updates", "update_startup", "ui_measurement",
         ),
     );

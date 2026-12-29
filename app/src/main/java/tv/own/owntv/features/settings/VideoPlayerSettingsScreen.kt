@@ -2443,8 +2443,7 @@ private fun LiveReserveCustomDialog(
         BoxWithConstraints(Modifier.fillMaxSize().modalScrim().trapAllFocusExit().focusGroup(), contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier.heightIn(max = (maxHeight - 32.dp).coerceAtLeast(120.dp))
-                    .dialogPanel(width = 480.dp, corner = 16.dp, padding = 16.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .dialogPanel(width = 480.dp, corner = 16.dp, padding = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)

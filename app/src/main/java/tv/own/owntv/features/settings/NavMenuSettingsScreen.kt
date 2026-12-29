@@ -49,6 +49,9 @@ import tv.own.owntv.ui.theme.Dimens
 import tv.own.owntv.core.theme.GlassSurface
 import tv.own.owntv.ui.theme.OwnTVTheme
 
+/** What this screen shows: the side menu, the versions of a channel, or opening with the box. */
+enum class NavSettingsPage { MENU, VERSIONS, START }
+
 enum class NavSettingsEntry { VERSIONS, PRIORITY, RECOVERY_TIMEOUT, HIDE_CATEGORIES, HIDE_SIDEBAR, TV_AVO }
 
 /**
@@ -59,7 +62,10 @@ enum class NavSettingsEntry { VERSIONS, PRIORITY, RECOVERY_TIMEOUT, HIDE_CATEGOR
  *   show). The per-icon list is hidden in this mode — there's nothing to toggle.
  */
 @Composable
-fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, initialEntry: NavSettingsEntry? = null) {
+fun NavMenuSettingsScreen(
+    onBack: () -> Unit, modifier: Modifier = Modifier, initialEntry: NavSettingsEntry? = null,
+    page: NavSettingsPage = NavSettingsPage.MENU,
+) {
     val settingsVm: SettingsViewModel = koinViewModel()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val simpleFlow = remember(context) { SimpleModePreferences.observe(context) }
@@ -82,6 +88,7 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
     LaunchedEffect(initialEntry, simple != null) {
         if (entryHandled) return@LaunchedEffect
         if (initialEntry == null) {
+            if (page == NavSettingsPage.START && simple == null) return@LaunchedEffect
             runCatching { firstFocus.requestFocus() }
         } else {
             if (initialEntry in listOf(NavSettingsEntry.RECOVERY_TIMEOUT, NavSettingsEntry.HIDE_CATEGORIES, NavSettingsEntry.HIDE_SIDEBAR, NavSettingsEntry.TV_AVO) && simple == null) return@LaunchedEffect
@@ -108,16 +115,27 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
             .padding(horizontal = 40.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Header(title = stringResource(CoreR.string.settings_sidebar_customization), onBack = onBack)
+        Header(
+            title = stringResource(when (page) {
+                NavSettingsPage.MENU -> CoreR.string.settings_sidebar_customization
+                NavSettingsPage.VERSIONS -> R.string.settings_versions_page
+                NavSettingsPage.START -> R.string.settings_start_page
+            }),
+            onBack = onBack,
+        )
         Spacer(Modifier.height(4.dp))
         Text(
-            stringResource(CoreR.string.settings_sidebar_description),
+            stringResource(when (page) {
+                NavSettingsPage.MENU -> CoreR.string.settings_sidebar_description
+                NavSettingsPage.VERSIONS -> R.string.settings_versions_page_description
+                NavSettingsPage.START -> R.string.settings_start_page_description
+            }),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
 
-        Row2(
+        if (page == NavSettingsPage.MENU) Row2(
             icon = OwnTVIcon.MENU,
             title = stringResource(CoreR.string.settings_behavior),
             desc = when (mode) {
@@ -133,13 +151,13 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
             modifier = Modifier.focusRequester(firstFocus),
         )
 
-        Row2(icon = OwnTVIcon.MENU, title = stringResource(CoreR.string.channel_versions_group),
+        if (page == NavSettingsPage.VERSIONS) Row2(icon = OwnTVIcon.MENU, title = stringResource(CoreR.string.channel_versions_group),
             desc = stringResource(CoreR.string.channel_versions_group_description),
             chip = stringResource(if (versions.groupChannelVersions) R.string.simple_mode_on else R.string.simple_mode_off),
             primaryChip = versions.groupChannelVersions,
             onClick = { settingsVm.setGroupChannelVersions(!versions.groupChannelVersions) },
-            modifier = Modifier.focusRequester(entryFocus.getValue(NavSettingsEntry.VERSIONS)))
-        Row2(icon = OwnTVIcon.MENU, title = stringResource(CoreR.string.channel_versions_priority),
+            modifier = Modifier.focusRequester(firstFocus).focusRequester(entryFocus.getValue(NavSettingsEntry.VERSIONS)))
+        if (page == NavSettingsPage.VERSIONS) Row2(icon = OwnTVIcon.MENU, title = stringResource(CoreR.string.channel_versions_priority),
             desc = stringResource(CoreR.string.channel_versions_priority_description),
             chip = stringResource(if (versions.prioritizeChannelVersions) R.string.simple_mode_on else R.string.simple_mode_off),
             primaryChip = versions.prioritizeChannelVersions,
@@ -147,6 +165,7 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
             modifier = Modifier.focusRequester(entryFocus.getValue(NavSettingsEntry.PRIORITY)))
 
         simple?.let { options ->
+            if (page == NavSettingsPage.VERSIONS) {
             Row2(
                 icon = OwnTVIcon.MENU,
                 title = stringResource(R.string.channel_recovery),
@@ -166,6 +185,9 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
                 modifier = Modifier.focusRequester(entryFocus.getValue(NavSettingsEntry.RECOVERY_TIMEOUT)),
             )
 
+            }
+
+            if (page == NavSettingsPage.START) {
             Row2(
                 icon = OwnTVIcon.MENU,
                 title = stringResource(R.string.auto_start_boot),
@@ -173,6 +195,7 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
                 chip = stringResource(if (options.startOnBoot) R.string.simple_mode_on else R.string.simple_mode_off),
                 primaryChip = options.startOnBoot,
                 onClick = { scope.launch { SimpleModePreferences.setStartOnBoot(context, !options.startOnBoot) } },
+                modifier = Modifier.focusRequester(firstFocus),
             )
 
             Row2(
@@ -213,6 +236,9 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
                 )
             }
 
+            }
+
+            if (page == NavSettingsPage.MENU) {
             Row2(
                 icon = OwnTVIcon.LIVE_TV,
                 title = stringResource(R.string.tv_avo_mode_title),
@@ -240,11 +266,12 @@ fun NavMenuSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, ini
                 primaryChip = options.hideSidebar,
                 onClick = { scope.launch { SimpleModePreferences.setHideSidebar(context, !options.hideSidebar) } },
             )
+            }
         }
 
         // The per-icon toggle list only exists in STATIC mode. In DYNAMIC there's nothing to toggle —
         // the icons are decided by the playlist's content, so the list is hidden entirely.
-        if (mode == SettingsRepository.NavMenuMode.STATIC) {
+        if (page == NavSettingsPage.MENU && mode == SettingsRepository.NavMenuMode.STATIC) {
             Spacer(Modifier.height(10.dp))
             GroupLabel(stringResource(CoreR.string.settings_icons))
             MainSection.browseOrder.forEach { section ->
