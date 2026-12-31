@@ -1094,6 +1094,8 @@ class LiveViewModel(
 
     private val groupedCount = MutableStateFlow<Int?>(null)
     private val catalogRevision = MutableStateFlow(0L)
+    /** The list on screen and the catalogue revision it was opened at. */
+    @Volatile private var openChannelList: Pair<Long, PagingSource<Int, ChannelEntity>>? = null
     @Volatile private var activeBrowseArgs: Args? = null
     @Volatile private var groupedBrowseIds: Triple<Args, Long, LongArray>? = null
     val channels: Flow<PagingData<ChannelEntity>> = combine(
@@ -1124,7 +1126,7 @@ class LiveViewModel(
                 val pageRevision = catalogRevision.value
                 val base = pagingSource(key, c, query, sort, args.renamed)
                 groupedCount.value = null
-                if (!cs.cust.groupChannelVersions) base else GroupedChannelPagingSource(
+                val opened = if (!cs.cust.groupChannelVersions) base else GroupedChannelPagingSource(
                     delegate = base,
                     include = { ch -> isChannelVisible(ch, cs.cust, cs.hiddenCats, key, cs.restrictedCats) &&
                         (cs.cust.movedFromOrigin[CustomizeKeys.channel(ch)]?.let { origin ->
@@ -1139,6 +1141,7 @@ class LiveViewModel(
                         }
                     },
                 )
+                opened.also { openChannelList = pageRevision to it }
             }.flow.map { paging ->
                 val cust = cs.cust
                 val hiddenCats = cs.hiddenCats
@@ -1402,6 +1405,11 @@ class LiveViewModel(
         _previewChannel.value = channel
     }
 
+    /** The stored row of the channel in the details pane changed (a refresh renamed or moved it). */
+    fun onShownChannelChanged(channel: ChannelEntity) {
+        if (_previewChannel.value?.id == channel.id) _previewChannel.value = channel
+    }
+
     // The in-pane preview only plays once the user has actually focused a channel — so restoring the last
     // focused channel on startup positions focus & the details pane WITHOUT auto-previewing on launch (#6).
     private val _previewArmed = MutableStateFlow(false)
@@ -1654,6 +1662,9 @@ class LiveViewModel(
             ).collect {
                 catalogRevision.value += 1
                 zapList.catalogChanged()
+                // The list itself can miss a change that lands right behind its first read, and then never hears of
+                // it: a refresh inserts and then deletes, and the deleted channels stayed on screen.
+                openChannelList?.let { (revision, list) -> if (revision < catalogRevision.value) list.invalidate() }
             }
         }
     }

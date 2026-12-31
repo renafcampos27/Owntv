@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import tv.own.owntv.ui.components.ChannelPressFeedbackBar
@@ -62,8 +63,11 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
@@ -217,6 +221,11 @@ fun LiveScreen(
     val initialChannelIndex = remember(selectedKey) { vm.getSavedScrollIndex(selectedKey) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = initialChannelIndex)
     val selFocus = remember { FocusRequester() }
+    // CH+/CH− in the list: the row being jumped to, with a requester only that row carries.
+    val jumpFocus = remember { FocusRequester() }
+    var jumpChannelId by remember { mutableStateOf<Long?>(null) }
+    var jumpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var jumpIndex by remember { mutableIntStateOf(0) }
     val returnChannelFocus = remember { FocusRequester() }
     val returnChannel = remember(restoreFocus, startupFocusIsCurrent) {
         if (restoreFocus && startupFocusIsCurrent == null) vm.fullscreenReturnChannel ?: vm.previewChannel.value else null
@@ -701,31 +710,28 @@ fun LiveScreen(
                     lastIndex = { channels.itemCount - 1 },
                     currentTargetIndex = {
                         val pc = previewChannel
-                        if (pc != null) {
-                            val idx = channels.itemSnapshotList.items.indexOfFirst { it.id == pc.id }
+                        if (jumpJob?.isActive == true) {
+                            jumpIndex // quick presses add up instead of starting again from the old row
+                        } else if (pc != null) {
+                            // Position in the whole list, not among the loaded rows: the list may be loaded from the middle.
+                            val idx = channels.itemSnapshotList.indexOfFirst { it?.id == pc.id }
                             if (idx >= 0) idx else effectiveListState.firstVisibleItemIndex
                         } else {
                             effectiveListState.firstVisibleItemIndex
                         }
                     },
                     onJumpToIndex = { idx ->
-                        // Scroll the target into view, then focus it. selFocus is bound to the
-                        // previewed channel by gridFocusTarget, so we make the target the previewed
-                        // one (which also fires the debounced 700ms preview — desired).
-                        val target = channels.itemSnapshotList.items.getOrNull(idx)?.id
-                        scope.launch {
+                        // Scroll the target into view, then focus it once its row exists. The row reports
+                        // the focus itself, so the details pane can only ever show the row with the cursor.
+                        jumpJob?.cancel()
+                        jumpIndex = idx
+                        jumpJob = scope.launch {
                             runCatching { effectiveListState.scrollToItem(idx) }
-                            withFrameNanos { }
-                            if (target != null) {
-                                // Set the previewed channel so selFocus binds to the new row, then focus.
-                                val item = channels.itemSnapshotList.items.firstOrNull { it.id == target }
-                                if (item != null) {
-                                    vm.onChannelFocused(item)
-                                    runCatching { selFocus.requestFocus() }
-                                }
-                            } else {
-                                runCatching { firstItemFocus.requestFocus() }
-                            }
+                            val target = withTimeoutOrNull(2_000L) {
+                                snapshotFlow { if (idx < channels.itemCount) channels[idx]?.id else null }.filterNotNull().first()
+                            } ?: return@launch
+                            jumpChannelId = target
+                            tv.own.owntv.ui.components.requestBoundedFocus({ jumpFocus.requestFocus() }, { jumpChannelId == target })
                         }
                     },
                 )
@@ -852,6 +858,8 @@ fun LiveScreen(
                             }
                             val targetChannelId = if (rememberLive) perCategoryChannelIds[selectedKey] ?: previewChannel?.id else previewChannel?.id
                             val isFocusedChannel = chId == targetChannelId
+                            // A refresh can rename the channel under the cursor: the details pane follows its row.
+                            if (chId == previewChannel?.id) LaunchedEffect(channel) { vm.onShownChannelChanged(channel) }
                             val rowModifier = when {
                                 chId == contextChannelId -> Modifier.focusRequester(contextFocus)
                                     .then(if (isFocusedChannel) Modifier.focusRequester(selFocus) else Modifier)
@@ -861,7 +869,7 @@ fun LiveScreen(
                                 if (restoreFocus && returnChannel?.let { vm.matchesChannelRow(channel, it) } == true)
                                     Modifier.focusRequester(returnChannelFocus)
                                 else Modifier
-                            )
+                            ).then(if (chId == jumpChannelId) Modifier.focusRequester(jumpFocus) else Modifier)
                             ChannelRow(
                                 channel = channel,
                                 isFavorite = favoriteIds.contains(chId),

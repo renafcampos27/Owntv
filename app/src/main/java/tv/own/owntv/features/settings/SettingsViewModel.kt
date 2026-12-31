@@ -1157,6 +1157,8 @@ class SettingsViewModel(
                     reason = "source_edit",
                     contentTypes = SyncContentTypes.enabledFor(updated),
                     baseItemCount = counts.channels + counts.movies + counts.series,
+                    // Another server or account is another list: nothing of the old one plays any more.
+                    forcePrune = existing.url != updated.url || existing.username != updated.username || existing.mac != updated.mac,
                 )
             }
             // Hidden sections must drop from the Android TV launcher immediately.
