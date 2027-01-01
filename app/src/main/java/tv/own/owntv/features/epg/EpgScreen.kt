@@ -489,15 +489,18 @@ fun EpgScreen(
             val sortDescription = stringResource(CoreR.string.content_epg_sort_button, sortLabel)
             OwnTVButton(sortLabel, onClick = vm::cycleGuideSort, modifier = Modifier.semantics { contentDescription = sortDescription },
                 icon = OwnTVIcon.SORT, style = OwnTVButtonStyle.SECONDARY)
-            val replayDescription = stringResource(if (replayOnly) CoreR.string.guide_replay_only_on else CoreR.string.guide_replay_only_off)
-            OwnTVButton(
-                stringResource(tv.own.owntv.R.string.guide_replay_only_short),
-                onClick = vm::toggleReplayOnly,
-                modifier = Modifier.testTag(if (replayOnly) "owntv_epg_replay_only_on" else "owntv_epg_replay_only_off")
-                    .semantics { contentDescription = replayDescription },
-                icon = OwnTVIcon.HISTORY,
-                style = if (replayOnly) OwnTVButtonStyle.PRIMARY else OwnTVButtonStyle.SECONDARY,
-            )
+            // Nothing to filter where no channel can be replayed; the guide shows them all then.
+            if (state.catchupCount > 0) {
+                val replayDescription = stringResource(if (replayOnly) CoreR.string.guide_replay_only_on else CoreR.string.guide_replay_only_off)
+                OwnTVButton(
+                    stringResource(tv.own.owntv.R.string.guide_replay_only_short),
+                    onClick = vm::toggleReplayOnly,
+                    modifier = Modifier.testTag(if (replayOnly) "owntv_epg_replay_only_on" else "owntv_epg_replay_only_off")
+                        .semantics { contentDescription = replayDescription },
+                    icon = OwnTVIcon.HISTORY,
+                    style = if (replayOnly) OwnTVButtonStyle.PRIMARY else OwnTVButtonStyle.SECONDARY,
+                )
+            }
         }
         Row(
             Modifier.fillMaxWidth().onSizeChanged { guideContentWidthPx = it.width },
@@ -541,8 +544,7 @@ fun EpgScreen(
             }
             state.channels.isEmpty() -> CenterBox {
                 Text(
-                    if (replayOnly && query.isBlank()) stringResource(CoreR.string.guide_replay_only_empty)
-                    else state.message?.let { epgMessageText(it) } ?: stringResource(CoreR.string.content_epg_no_guide),
+                    state.message?.let { epgMessageText(it) } ?: stringResource(CoreR.string.content_epg_no_guide),
                     style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant,
                 )
             }

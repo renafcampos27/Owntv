@@ -193,7 +193,8 @@ fun SyncStatusPill(modifier: Modifier = Modifier) {
                 completedLine(completed, online = connectivity.isOnlineNow()),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
-                maxLines = 1,
+                // A failure names the list, the reason and what to do; one line cut the last part off.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

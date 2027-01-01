@@ -1138,9 +1138,11 @@ class EpgViewModel(
                 .map { ch -> cust.itemNames[CustomizeKeys.channel(ch)]?.let { ch.copy(name = it) } ?: ch }
             // EPG inheritance only supplies programme data; it cannot grant the provider's replay service.
             val activeSourceIds = ids.toSet()
-            val matched = applyEpgMatches(auto, cust, playlistIds, q)
+            val eligible = applyEpgMatches(auto, cust, playlistIds, q)
                 .filter { guideChannelEligible(it, activeSourceIds, hiddenCatIds, cust.hiddenItems.keys) }
-                .filter { !replayOnly || it.catchup }
+            // The replay filter is on from the start, so where nothing can be replayed it steps aside:
+            // an empty guide asking to be switched to "all" helps nobody.
+            val matched = if (replayOnly && catchupCount > 0) guideReplayChannels(eligible, searching = q.isNotBlank()) else eligible
             // Order the guide by its own sort. LIVE_TV mirrors the Live sort; CATCHUP floats archive
             // channels to the top; ALPHA/PROVIDER are explicit. CATCHUP with none available falls to LIVE_TV.
             val byAlpha = compareBy<ChannelEntity> { it.name.lowercase() }
@@ -1314,4 +1316,10 @@ internal fun <T> guidePrefetchSlice(items: List<T>, currentIndex: Int, ahead: In
     if (currentIndex !in items.indices || ahead <= 0) return emptyList()
     val start = currentIndex + 1
     return List(minOf(ahead, items.size - start)) { items[start + it] }
+}
+
+/** Only channels with replay; all of them when none shows up, except in a search, where "none" is the answer. */
+internal fun guideReplayChannels(eligible: List<ChannelEntity>, searching: Boolean): List<ChannelEntity> {
+    val replay = eligible.filter { it.catchup }
+    return if (replay.isEmpty() && !searching) eligible else replay
 }
