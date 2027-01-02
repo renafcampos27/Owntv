@@ -400,34 +400,27 @@ internal fun ProgrammeDetailDialog(
                     // the button never lies: nothing yet → Record (or "from catch-up" when the
                     // programme has already been on); running → Stop; scheduled → Cancel.
                     if (canRecord) {
-                        when (recording?.status) {
-                            RecordingStatus.RECORDING -> OwnTVButton(
-                                stringResource(CoreR.string.recording_stop),
-                                onClick = onStopRecording,
-                                style = OwnTVButtonStyle.SECONDARY,
-                                compact = compact,
-                            )
-                            RecordingStatus.SCHEDULED -> OwnTVButton(
-                                stringResource(CoreR.string.common_cancel),
-                                onClick = onCancelRecording,
-                                style = OwnTVButtonStyle.SECONDARY,
-                                compact = compact,
-                            )
-                            // Already recorded, or failed and worth another go: Record again is the
-                            // honest offer, and the Recordings screen is where the result lives.
-                            else -> OwnTVButton(
-                                stringResource(
-                                    if (programme.stopMs <= System.currentTimeMillis()) {
-                                        CoreR.string.media_save_programme
-                                    } else {
-                                        CoreR.string.recording_record
-                                    },
-                                ),
-                                onClick = onRecord,
-                                style = OwnTVButtonStyle.SECONDARY,
-                                compact = compact,
-                            )
-                        }
+                        // One button that changes, not one per state: swapping the focused button for
+                        // another sent the focus to "Watch from start", and the next OK opened it.
+                        OwnTVButton(
+                            stringResource(
+                                when {
+                                    recording?.status == RecordingStatus.RECORDING -> CoreR.string.recording_stop
+                                    recording?.status == RecordingStatus.SCHEDULED -> CoreR.string.common_cancel
+                                    // Already recorded, or failed and worth another go: Record again is the
+                                    // honest offer, and the Recordings screen is where the result lives.
+                                    programme.stopMs <= System.currentTimeMillis() -> CoreR.string.media_save_programme
+                                    else -> CoreR.string.recording_record
+                                },
+                            ),
+                            onClick = when (recording?.status) {
+                                RecordingStatus.RECORDING -> onStopRecording
+                                RecordingStatus.SCHEDULED -> onCancelRecording
+                                else -> onRecord
+                            },
+                            style = OwnTVButtonStyle.SECONDARY,
+                            compact = compact,
+                        )
                     }
                     // "Every showing" only for a programme still to come — a rule is a standing
                     // instruction about the future, and offering it on last night's repeat would

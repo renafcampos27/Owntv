@@ -267,10 +267,10 @@ class EpgViewModel(
      * count: two playlists with a connection each can record two things at once.
      */
     suspend fun clashFor(channel: ChannelEntity, programme: EpgProgrammeEntity): String? {
-        val window = recordings.windowFor(programme.startMs, programme.stopMs)
         val existing = recordingFor(channel, programme)
+        // The programme's own times: two in a row only share their margins, and that is not a clash.
         return recordings
-            .clashesWith(channel.sourceId, window.first, window.last, existing?.id ?: 0)
+            .clashesWith(channel.sourceId, programme.startMs, programme.stopMs, existing?.id ?: 0)
             .firstOrNull()
             ?.title
     }
