@@ -123,7 +123,6 @@ class MainActivity : ComponentActivity() {
 
     private val player: tv.own.owntv.player.OwnTVPlayer by inject()
     private val previewEngine: tv.own.owntv.player.LivePreviewEngine by inject()
-    private val heroPreviewEngine: tv.own.owntv.player.HeroPreviewEngine by inject()
     // Activity-scoped: the same instance Compose retrieves via koinViewModel() inside setContent.
     private val shellViewModel: ShellViewModel by viewModel()
     private val liveViewModel: tv.own.owntv.features.live.LiveViewModel by viewModel()
@@ -173,7 +172,6 @@ class MainActivity : ComponentActivity() {
             player.onAppBackgrounded()
             // Live runs on ExoPlayer — remember the channel and free the stream (its audio must stop too).
             previewEngine.onAppBackgrounded()
-            heroPreviewEngine.stop()
         }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -519,7 +517,6 @@ class MainActivity : ComponentActivity() {
                                     player.discardBackgroundRestore()
                                     previewEngine.stop()
                                     previewEngine.discardBackgroundRestore()
-                                    heroPreviewEngine.stop()
                                     // Force the gate open even with a single unpinned profile (cold-start gate would
                                     // skip it). requestSwitchProfile() clears the active profile
                                     // authentication and raises the request.

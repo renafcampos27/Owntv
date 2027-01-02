@@ -94,8 +94,6 @@ fun SearchScreen(
      *  external-player routing however the user reached it. */
     onPlayChannel: (ChannelEntity) -> Unit,
     vm: SearchViewModel = koinViewModel(),
-    returnToHomeOnBack: Boolean = false,
-    onReturnToHome: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val query by vm.query.collectAsStateWithLifecycle()
@@ -110,11 +108,10 @@ fun SearchScreen(
     LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
 
     // Back clears an active query/intent (returning to the launcher) before leaving the screen.
-    BackHandler(enabled = returnToHomeOnBack || query.isNotBlank() || intent != null) {
+    BackHandler(enabled = query.isNotBlank() || intent != null) {
         vm.setQuery("")
         vm.setIntent(null)
-        if (returnToHomeOnBack) onReturnToHome()
-        else runCatching { searchFocus.requestFocus() }
+        runCatching { searchFocus.requestFocus() }
     }
 
     val input = searchInput(query, intent)

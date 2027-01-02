@@ -71,14 +71,11 @@ import tv.own.owntv.core.launcher.LauncherIntegrationRepository
 import tv.own.owntv.core.launcher.LauncherLaunch
 import tv.own.owntv.features.downloads.DownloadsScreen
 import tv.own.owntv.features.epg.EpgScreen
-import tv.own.owntv.features.home.HomeScreen
-import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LiveScreen
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.search.SearchScreen
 import tv.own.owntv.features.search.SearchViewModel
-import tv.own.owntv.core.home.TrendingHomeItem
 import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.core.settings.RemoteShortcutAction
 import tv.own.owntv.core.settings.RemoteShortcutBindings
@@ -175,7 +172,6 @@ fun OwnTVShell(
 
     val scope = rememberCoroutineScope()
     val sidebarFocus = remember { FocusRequester() }
-    val homeFirstRowFocus = remember { FocusRequester() }
     var focusedLayer by remember { mutableStateOf(ShellLayer.SIDEBAR) }
     var showSimpleMenu by remember { mutableStateOf(false) }
     var showExit by remember { mutableStateOf(false) }
@@ -198,8 +194,6 @@ fun OwnTVShell(
     }
     var startupFocusRevision by remember { mutableStateOf<Long?>(null) }
     val liveFocusPending = restoreFocus || startupFocusRevision != null
-    var restoreTrendingSearchFocus by remember { mutableStateOf(false) }
-    var trendingSearchActive by remember { mutableStateOf(false) }
     val player = koinInject<OwnTVPlayer>()
     // Docked mini-player size (% of screen width) + position, configurable in Settings and from the
     // mini-player's own controls. Read straight from settings so both entry points stay in sync.
@@ -253,7 +247,6 @@ fun OwnTVShell(
     // the speaker, so it hands that engine over and takes it back when the player closes.
     val playbackSession = koinInject<tv.own.owntv.player.PlaybackSession>()
     val launcherIntegrationRepository = koinInject<LauncherIntegrationRepository>()
-    val homeVm = org.koin.androidx.compose.koinViewModel<HomeViewModel>()
     val movieHolder = tv.own.owntv.ui.components.rememberLazyShellViewModel<MovieViewModel>()
     val seriesHolder = tv.own.owntv.ui.components.rememberLazyShellViewModel<SeriesViewModel>()
     val movieVm by movieHolder
@@ -531,8 +524,6 @@ fun OwnTVShell(
     }
     val historyNowPlaying = overlayNowPlaying // one shared map; the history rail adds to it below
     LaunchedEffect(historyChannels) { liveVm.ensureNowPlaying(historyChannels) }
-    // Batch 7 — the single most-recent resumable item, surfaced as a shared top-bar "Continue" chip.
-    val continueTarget by homeVm.continueTarget.collectAsStateWithLifecycle()
 
     // Per-profile startup action runs once when the authenticated shell first appears. With one unlocked
     // profile that is immediately; profile/PIN gates keep the shell out of composition until authorized.
@@ -572,9 +563,17 @@ fun OwnTVShell(
                   else profileDao.getAllOnce().firstOrNull()?.id ?: rawPid
         val startupMode = resumeSettings.startupMode(pid).first()
         if (!startupModeCanRun(startupMode, startupForegroundEpoch > 0, playerMode == PlayerMode.NONE, latestStartupDeepLink != null)) return@LaunchedEffect
+        // The ordinary start: the channel list, with the cursor already in it.
+        suspend fun openChannelList() {
+            if (startupBrowseHandled || !canApplyStartup() || MainSection.LIVE_TV !in latestVisibleSections) return
+            startupBrowseHandled = true
+            startupFocusRevision = startupInputRevision
+            onSelectSection(MainSection.LIVE_TV)
+        }
         when (startupMode) {
             tv.own.owntv.core.settings.StartupMode.LAST_CHANNEL -> {
                 val ch = liveVm.lastWatchedLiveChannel()
+                if (ch == null) openChannelList() // nothing watched yet
                 if (ch != null && playerMode == PlayerMode.NONE) {
                     if (startupForegroundEpoch == 0) kotlinx.coroutines.delay(1200L)
                     if (canApplyStartup()) {
@@ -629,17 +628,13 @@ fun OwnTVShell(
                 } else {
                     if (!canApplyStartup()) return@LaunchedEffect
                     playerMode = PlayerMode.NONE
-                    onSelectSection(MainSection.HOME)
+                    startupFocusRevision = startupInputRevision
+                    onSelectSection(MainSection.LIVE_TV)
                     localSubToast.show(startupChannelUnavailable)
                 }
             }
-            tv.own.owntv.core.settings.StartupMode.HOME -> {
-                if (!startupBrowseHandled && canApplyStartup() && MainSection.LIVE_TV in latestVisibleSections) {
-                    startupBrowseHandled = true
-                    startupFocusRevision = startupInputRevision
-                    onSelectSection(MainSection.LIVE_TV)
-                }
-            }
+            // Stored name from when a Home screen existed; it has always meant the channel list here.
+            tv.own.owntv.core.settings.StartupMode.HOME -> openChannelList()
         }
     }
 
@@ -663,7 +658,6 @@ fun OwnTVShell(
     fun openFullscreen(source: MainSection = selectedSection) {
         restoreFocus = false
         zapSource = source
-        homeVm.stopPreview()
         // Only Live TV promotes a channel to the ExoPlayer engine. Movies/Series/Search/EPG/Downloads all
         // play on mpv — clear any stale live-on-ExoPlayer flag so the shell renders mpv, not the old channel.
         if (source != MainSection.LIVE_TV) liveVm.clearLiveOnExo()
@@ -798,31 +792,10 @@ fun OwnTVShell(
     }
 
     val continueLastWatched = {
-        continueTarget?.let { target ->
-            when (target.kind) {
-                tv.own.owntv.features.home.ContinueKind.LIVE ->
-                    homeVm.requestOpenChannel(target.channelId, emptyList(), scope) { id, zap ->
-                        val openGen = homeVm.activeChannelOpenGeneration
-                        scope.launch {
-                            try {
-                                if (liveVm.ensurePlayingByIdAsync(id, zap) && homeVm.isChannelOpenGenerationCurrent(openGen)) {
-                                    openFullscreen(MainSection.LIVE_TV)
-                                }
-                            } finally {
-                                if (playerMode == PlayerMode.NONE && homeVm.isChannelOpenGenerationCurrent(openGen)) {
-                                    homeVm.onChannelTransitionFinished(openGen)
-                                }
-                            }
-                        }
-                    }
-                tv.own.owntv.features.home.ContinueKind.MOVIE -> scope.launch {
-                    homeVm.stopPreview()
-                    if (movieVm.playByIdAsync(target.movieId, target.positionMs) && !movieVm.externalPlayerOn.value) openFullscreen(MainSection.MOVIES)
-                }
-                tv.own.owntv.features.home.ContinueKind.EPISODE -> scope.launch {
-                    homeVm.stopPreview()
-                    if (seriesVm.playFromHomeAsync(target.seriesId, target.episodeId, target.positionMs) && !seriesVm.externalPlayerOn.value) openFullscreen(MainSection.SERIES)
-                }
+        scope.launch {
+            val channel = liveVm.lastWatchedLiveChannel()?.takeIf { liveVm.isVisibleToActiveProfile(it) } ?: return@launch
+            if (liveVm.ensurePlayingByIdAsync(channel.id)) {
+                if (!liveVm.externalPlayerOn.value) openFullscreen(MainSection.LIVE_TV) else zapSource = MainSection.LIVE_TV
             }
         }
         Unit
@@ -831,8 +804,6 @@ fun OwnTVShell(
         if (playerMode == PlayerMode.FULLSCREEN) dockPlayer()
         if (section == MainSection.SEARCH) {
             searchVm.setQuery("")
-            trendingSearchActive = false
-            restoreTrendingSearchFocus = false
         }
         onSelectSection(section)
         // A shortcut may be fired by a control inside the destination being replaced (most notably
@@ -842,7 +813,6 @@ fun OwnTVShell(
     }
     val dispatchRemoteShortcut: (RemoteShortcutAction) -> Unit = { action ->
         when (action) {
-            RemoteShortcutAction.OPEN_HOME -> openShortcutSection(MainSection.HOME)
             RemoteShortcutAction.OPEN_LIVE_TV -> openShortcutSection(MainSection.LIVE_TV)
             RemoteShortcutAction.OPEN_MOVIES -> Unit
             RemoteShortcutAction.OPEN_SERIES -> Unit
@@ -935,17 +905,6 @@ fun OwnTVShell(
     // Stop a leftover live preview when you leave the Live section (but never while fullscreen/mini plays).
     LaunchedEffect(selectedSection, playerMode) {
         if (selectedSection != MainSection.LIVE_TV && playerMode == PlayerMode.NONE) player.stop()
-        if (selectedSection != MainSection.HOME || playerMode != PlayerMode.NONE) {
-            homeVm.stopPreview()
-        } else {
-            homeVm.onChannelTransitionFinished()
-        }
-    }
-
-    LaunchedEffect(selectedSection, playerMode, activeProfileId, activePlaylistId) {
-        if (selectedSection == MainSection.HOME && playerMode == PlayerMode.NONE && (activeProfileId?.let { it >= 0 } == true)) {
-            homeVm.refresh(activeProfileId)
-        }
     }
 
     BackHandler {
@@ -1116,11 +1075,7 @@ fun OwnTVShell(
             if (!sidebarHidden) Sidebar(
                 selected = selectedSection,
                 onSelect = { section ->
-                    if (trendingSearchActive || section == MainSection.SEARCH) {
-                        searchVm.setQuery("")
-                        trendingSearchActive = false
-                        restoreTrendingSearchFocus = false
-                    }
+                    if (section == MainSection.SEARCH) searchVm.setQuery("")
                     onSelectSection(section)
                 },
                 visibleSections = visibleSections,
@@ -1159,9 +1114,6 @@ fun OwnTVShell(
                     // The playlist chip becomes a quick-switcher only when there's more than one to pick.
                     playlistInteractive = playlists.size > 1,
                     onPlaylistClick = { showPlaylistPicker = true },
-                    playlistDownFocusRequester = homeFirstRowFocus.takeIf {
-                        selectedSection == MainSection.HOME
-                    },
                     // Audio Mode: the now-playing bar. Present only while
                     // PlayerMode.AUDIO; focusable only while the nav panel holds focus.
                     audioBarExpanded = audioBarExpanded,
@@ -1229,70 +1181,12 @@ fun OwnTVShell(
                                 .focusGroup(),
                         )
 
-                        selectedSection == MainSection.HOME -> HomeScreen(
-                            vm = homeVm,
-                            // Skip the fullscreen player when the global external-player toggle is on
-                            // (mounting it spins up mpv even though playback went to the external app).
-                            onPlayMovie = { id, pos -> scope.launch { if (movieVm.playByIdAsync(id, pos) && !movieVm.externalPlayerOn.value) openFullscreen(MainSection.MOVIES) } },
-                            onPlayEpisode = { seriesId, epId, pos -> scope.launch { if (seriesVm.playFromHomeAsync(seriesId, epId, pos) && !seriesVm.externalPlayerOn.value) openFullscreen(MainSection.SERIES) } },
-                            onPlayChannel = { id, zap ->
-                                val openGen = homeVm.activeChannelOpenGeneration
-                                scope.launch {
-                                    try {
-                                        if (liveVm.ensurePlayingByIdAsync(id, zap) && homeVm.isChannelOpenGenerationCurrent(openGen)) {
-                                            openFullscreen(MainSection.LIVE_TV)
-                                        }
-                                    } finally {
-                                        if (playerMode == PlayerMode.NONE && homeVm.isChannelOpenGenerationCurrent(openGen)) {
-                                            homeVm.onChannelTransitionFinished(openGen)
-                                        }
-                                    }
-                                }
-                            },
-                            onOpenGuide = { onSelectSection(MainSection.EPG) },
-                            onActivateTrending = { selected, onUnavailable ->
-                                scope.launch {
-                                    when (val current = homeVm.revalidateTrendingItem(selected)) {
-                                        is TrendingHomeItem.Movie -> {
-                                            val played = movieVm.playByIdAsync(current.movie.id)
-                                            if (!played) onUnavailable()
-                                            else if (!movieVm.externalPlayerOn.value) openFullscreen(MainSection.MOVIES)
-                                        }
-                                        is TrendingHomeItem.Series -> {
-                                            seriesVm.openSeries(current.series)
-                                            restoreFocus = true
-                                            onSelectSection(MainSection.SERIES)
-                                        }
-                                        null -> onUnavailable()
-                                    }
-                                }
-                            },
-                            onOpenTrendingSearch = { query ->
-                                searchVm.setQuery(query)
-                                trendingSearchActive = true
-                                restoreTrendingSearchFocus = false
-                                onSelectSection(MainSection.SEARCH)
-                            },
-                            onChildFocused = { focusedLayer = ShellLayer.CONTENT },
-                            restoreFocus = restoreFocus,
-                            restoreTrendingSearchFocus = restoreTrendingSearchFocus,
-                            onRestored = {
-                                restoreFocus = false
-                                restoreTrendingSearchFocus = false
-                            },
-                            previewEnabled = playerMode == PlayerMode.NONE,
-                            firstRowFocusRequester = homeFirstRowFocus,
-                            onContentScrolled = { contentScrolled = it },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-
                         selectedSection == MainSection.SEARCH -> SearchScreen(
                             vm = searchVm,
                             onFullscreen = { openFullscreen() },
                             // Open the actual series (its episode list), then switch to the Series section —
                             // the screen shares this SeriesViewModel, so it shows the opened show.
                             onOpenSeries = { series ->
-                                trendingSearchActive = false
                                 seriesVm.openSeries(series)
                                 onSelectSection(MainSection.SERIES)
                             },
@@ -1303,17 +1197,9 @@ fun OwnTVShell(
                                 restoreFocus = false
                                 liveVm.watchFromGuide(ch)
                                 zapSource = MainSection.LIVE_TV
-                                homeVm.stopPreview()
                                 if (playerMode != PlayerMode.MINI && !liveVm.externalPlayerOn.value) playerMode = PlayerMode.FULLSCREEN
                             },
                             onChildFocused = { focusedLayer = ShellLayer.CONTENT },
-                            returnToHomeOnBack = trendingSearchActive,
-                            onReturnToHome = {
-                                trendingSearchActive = false
-                                restoreTrendingSearchFocus = true
-                                restoreFocus = false
-                                onSelectSection(MainSection.HOME)
-                            },
                             modifier = Modifier.fillMaxSize(),
                         )
 
@@ -1367,7 +1253,6 @@ fun OwnTVShell(
                                 restoreFocus = false
                                 liveVm.watchFromGuide(ch)
                                 zapSource = MainSection.LIVE_TV
-                                homeVm.stopPreview()
                                 // Live TV set to play externally → the channel went to another app;
                                 // don't mount the fullscreen player over it.
                                 if (playerMode != PlayerMode.MINI && !liveVm.externalPlayerOn.value) playerMode = PlayerMode.FULLSCREEN
@@ -1376,7 +1261,6 @@ fun OwnTVShell(
                                 restoreFocus = false
                                 liveVm.playCatchupProgramme(ch, prog, owner, resume)
                                 zapSource = MainSection.LIVE_TV
-                                homeVm.stopPreview()
                                 if (playerMode != PlayerMode.MINI) playerMode = PlayerMode.FULLSCREEN
                             },
                             onAddEpg = { openEpgAdd = true; onSelectSection(MainSection.SETTINGS) },
@@ -1859,24 +1743,10 @@ fun OwnTVShell(
                     epgVm.consumeReminder(activeReminder.key)
                     if (movieHolder.isInitialized()) movieVm.saveProgressNow()
                     if (seriesHolder.isInitialized()) seriesVm.saveEpisodeProgressNow()
-                    homeVm.requestOpenChannel(activeReminder.channelId, emptyList(), scope) { id, zap ->
-                        val openGen = homeVm.activeChannelOpenGeneration
-                        scope.launch {
-                            try {
-                                if (liveVm.ensurePlayingByIdAsync(id, zap, skipLocalResume = true) &&
-                                    homeVm.isChannelOpenGenerationCurrent(openGen)
-                                ) {
-                                    if (!liveVm.externalPlayerOn.value) {
-                                        openFullscreen(MainSection.LIVE_TV)
-                                    } else {
-                                        zapSource = MainSection.LIVE_TV
-                                    }
-                                }
-                            } finally {
-                                if (playerMode == PlayerMode.NONE && homeVm.isChannelOpenGenerationCurrent(openGen)) {
-                                    homeVm.onChannelTransitionFinished(openGen)
-                                }
-                            }
+                    scope.launch {
+                        // False when a newer tune took over while this one was being looked up.
+                        if (liveVm.ensurePlayingByIdAsync(activeReminder.channelId, skipLocalResume = true)) {
+                            if (!liveVm.externalPlayerOn.value) openFullscreen(MainSection.LIVE_TV) else zapSource = MainSection.LIVE_TV
                         }
                     }
                 },
@@ -1910,7 +1780,6 @@ private fun OfflineBanner() {
 private val MainSection.emptyIcon: OwnTVIcon
     get() = when (this) {
         MainSection.SEARCH -> OwnTVIcon.SEARCH
-        MainSection.HOME -> OwnTVIcon.HOME
         MainSection.LIVE_TV -> OwnTVIcon.LIVE_TV
         MainSection.MOVIES -> OwnTVIcon.MOVIES
         MainSection.SERIES -> OwnTVIcon.SERIES
@@ -1922,7 +1791,6 @@ private val MainSection.emptyIcon: OwnTVIcon
 
 private fun railCategoriesFor(section: MainSection): List<RailCategory> = when (section) {
     MainSection.SEARCH -> emptyList()
-    MainSection.HOME -> emptyList()
     MainSection.EPG -> emptyList()
     MainSection.LIVE_TV -> listOf(
         RailCategory("Favorites", OwnTVIcon.FAVORITE, CoreR.string.content_category_favorites),
@@ -1961,7 +1829,7 @@ private fun railCategoriesFor(section: MainSection): List<RailCategory> = when (
 
 @Composable
 private fun placeholderCount(section: MainSection): String = when (section) {
-    MainSection.SEARCH, MainSection.HOME, MainSection.EPG, MainSection.SETTINGS, MainSection.MORE -> ""
+    MainSection.SEARCH, MainSection.EPG, MainSection.SETTINGS, MainSection.MORE -> ""
     MainSection.LIVE_TV -> stringResource(CoreR.string.content_zero_channels)
     MainSection.MOVIES -> stringResource(CoreR.string.content_zero_movies)
     MainSection.SERIES -> stringResource(CoreR.string.content_zero_series)

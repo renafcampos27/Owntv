@@ -32,7 +32,7 @@ internal enum class SettingsGroup(
         "group_look", R.string.settings_group_look_new, R.string.settings_group_look_hint, OwnTVIcon.PALETTE,
         setOf(
             "theme", "accent", "focus_highlight", "tab_GLASS_EFFECT", "fonts", "popup_size", "ui_zoom",
-            "visual_profile", "tab_NAV_MENU", "tab_PANEL_WIDTH", "tab_HOME",
+            "visual_profile", "tab_NAV_MENU", "tab_PANEL_WIDTH", "tab_TV_HOME",
         ),
     ),
     SYSTEM(

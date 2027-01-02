@@ -231,7 +231,7 @@ fun ChNavSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         )
         ChNavDialog.CAPTURE -> RemoteButtonCapturePopup(
             onCaptured = { keyCode, press ->
-                pendingBinding = RemoteShortcutBinding(keyCode, press, RemoteShortcutAction.OPEN_HOME)
+                pendingBinding = RemoteShortcutBinding(keyCode, press, RemoteShortcutAction.OPEN_LIVE_TV)
                 dialog = ChNavDialog.ACTION
             },
             onDismiss = { dialog = ChNavDialog.NONE },
@@ -418,7 +418,6 @@ private fun remoteButtonKeycapColor(keyCode: Int): Color? = when (keyCode) {
 @Composable
 private fun remoteActionLabel(action: RemoteShortcutAction): String = stringResource(
     when (action) {
-        RemoteShortcutAction.OPEN_HOME -> CoreR.string.common_nav_home
         RemoteShortcutAction.OPEN_LIVE_TV -> CoreR.string.common_nav_live_tv
         RemoteShortcutAction.OPEN_MOVIES -> CoreR.string.common_nav_movies
         RemoteShortcutAction.OPEN_SERIES -> CoreR.string.common_nav_series
@@ -447,7 +446,6 @@ private fun remoteActionLabel(action: RemoteShortcutAction): String = stringReso
 )
 
 private fun remoteActionIcon(action: RemoteShortcutAction): OwnTVIcon = when (action) {
-    RemoteShortcutAction.OPEN_HOME -> OwnTVIcon.HOME
     RemoteShortcutAction.OPEN_LIVE_TV, RemoteShortcutAction.RETURN_TO_LIVE -> OwnTVIcon.LIVE_TV
     RemoteShortcutAction.OPEN_MOVIES -> OwnTVIcon.MOVIES
     RemoteShortcutAction.OPEN_SERIES -> OwnTVIcon.SERIES

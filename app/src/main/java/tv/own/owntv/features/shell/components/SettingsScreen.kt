@@ -84,7 +84,7 @@ import tv.own.owntv.features.customize.CustomizeScreen
 import tv.own.owntv.core.i18n.SupportedLocales
 import tv.own.owntv.core.player.SurroundMode
 import tv.own.owntv.features.settings.LocalSyncScreen
-import tv.own.owntv.features.settings.HomeSettingsScreen
+import tv.own.owntv.features.settings.AndroidTvHomeSettingsScreen
 import tv.own.owntv.features.settings.LanguageSettingsScreen
 import tv.own.owntv.features.settings.LanguageSettingsViewModel
 import tv.own.owntv.core.settings.SettingsRepository
@@ -152,7 +152,7 @@ internal val LocalSettingsRowTone = staticCompositionLocalOf { TileTone.PRIMARY 
 private fun Toned(tone: TileTone, content: @Composable () -> Unit) =
     CompositionLocalProvider(LocalSettingsRowTone provides tone, content = content)
 
-private enum class SettingsTab { ROOT, RECORDING, LANGUAGE, SOURCES, EPG, PROFILES, BACKUP, LOCAL_SYNC, VIDEO, CUSTOMIZE, HOME, NETWORK, DNS, NAV_MENU, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, CHANNEL_VERSIONS, AUTO_START }
+private enum class SettingsTab { ROOT, RECORDING, LANGUAGE, SOURCES, EPG, PROFILES, BACKUP, LOCAL_SYNC, VIDEO, CUSTOMIZE, TV_HOME, NETWORK, DNS, NAV_MENU, CH_NAV, PANEL_WIDTH, GUIDE_WIDTH, GLASS_EFFECT, CONTENT_MENUS, CHANNEL_VERSIONS, AUTO_START }
 
 @Composable
 internal fun surroundModeLabel(mode: SurroundMode): String = stringResource(
@@ -459,7 +459,7 @@ fun SettingsScreen(
             return
         }
         SettingsTab.CUSTOMIZE -> { CustomizeScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier); return }
-        SettingsTab.HOME -> { Toned(TileTone.SECONDARY) { HomeSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
+        SettingsTab.TV_HOME -> { Toned(TileTone.SECONDARY) { AndroidTvHomeSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
         SettingsTab.NETWORK -> { Toned(TileTone.SECONDARY) { tv.own.owntv.features.settings.NetworkSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
         SettingsTab.DNS -> { Toned(TileTone.SECONDARY) { tv.own.owntv.features.settings.DnsSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier) }; return }
         SettingsTab.NAV_MENU -> { tv.own.owntv.features.settings.NavMenuSettingsScreen(onBack = { tab = SettingsTab.ROOT }, modifier = modifier, initialEntry = navEntry); return }
@@ -655,10 +655,10 @@ fun SettingsScreen(
             onClick = { saveScroll(); dialogReturn = browsingRowFocus; showBrowsing = true },
         ),
         RootRow(
-            tabRowKey(SettingsTab.HOME), TileTone.SECONDARY, OwnTVIcon.HOME,
-            title = stringResource(CoreR.string.settings_home_root), desc = stringResource(CoreR.string.settings_home_root_description),
-            focus = rowFocus.getValue(SettingsTab.HOME),
-            onClick = { open(SettingsTab.HOME) },
+            tabRowKey(SettingsTab.TV_HOME), TileTone.SECONDARY, OwnTVIcon.HOME,
+            title = stringResource(CoreR.string.settings_android_tv_home), desc = stringResource(R.string.settings_android_tv_home_description),
+            focus = rowFocus.getValue(SettingsTab.TV_HOME),
+            onClick = { open(SettingsTab.TV_HOME) },
         ),
         RootRow(
             tabRowKey(SettingsTab.CONTENT_MENUS), TileTone.PRIMARY, OwnTVIcon.MENU,
@@ -770,7 +770,7 @@ fun SettingsScreen(
     }
     LaunchedEffect(categories.size) { selectedGroup = selectedGroup.coerceIn(0, categories.lastIndex) }
     var expandedAdvanced by remember { mutableStateOf(setOf<String>()) }
-    val advancedKeys = setOf("session_diagnostics", "tab_NETWORK", "tab_DNS", "ui_measurement", "tab_GLASS_EFFECT", "tab_PANEL_WIDTH", "tab_GUIDE_WIDTH", "tab_HOME", "tab_CONTENT_MENUS", "focus_highlight", "popup_size")
+    val advancedKeys = setOf("session_diagnostics", "tab_NETWORK", "tab_DNS", "ui_measurement", "tab_GLASS_EFFECT", "tab_PANEL_WIDTH", "tab_GUIDE_WIDTH", "tab_TV_HOME", "tab_CONTENT_MENUS", "focus_highlight", "popup_size")
     val advancedLabel = stringResource(R.string.settings_advanced_new)
     val advancedHideLabel = stringResource(R.string.settings_advanced_hide_new)
     /** Which category each row key lives in, so a Back from a sub-screen can reselect its group. */
@@ -946,7 +946,7 @@ fun SettingsScreen(
                 chip = visualLabels.getValue(visualProfile), chipTone = TileTone.SECONDARY) { saveScroll(); dialogReturn = searchFieldFocus; showVisualProfile = true },
             SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.ui_measurement_title), stringResource(CoreR.string.ui_measurement_description), OwnTVIcon.MOTION, TileTone.SECONDARY,
                 chip = if (uiDiagnostics) stringResource(CoreR.string.common_on) else stringResource(CoreR.string.common_off), chipTone = TileTone.SECONDARY, showChevron = false) { settingsVm.setUiDiagnostics(!uiDiagnostics) },
-            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_home_root), stringResource(CoreR.string.settings_search_keywords_home), OwnTVIcon.HOME, TileTone.SECONDARY) { open(SettingsTab.HOME) },
+            SettingsSearchEntry(groupLabel(SettingsGroup.LOOK), stringResource(CoreR.string.settings_android_tv_home), stringResource(CoreR.string.settings_search_keywords_home), OwnTVIcon.HOME, TileTone.SECONDARY) { open(SettingsTab.TV_HOME) },
             SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.settings_language), stringResource(CoreR.string.settings_search_keywords_language), OwnTVIcon.LANGUAGE, TileTone.PRIMARY,
                 chip = languageChip, chipTone = TileTone.PRIMARY) { open(SettingsTab.LANGUAGE) },
             SettingsSearchEntry(groupLabel(SettingsGroup.SYSTEM), stringResource(CoreR.string.profiles_title), stringResource(CoreR.string.settings_search_keywords_profiles), OwnTVIcon.PERSON, TileTone.SECONDARY) { open(SettingsTab.PROFILES) },

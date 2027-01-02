@@ -65,12 +65,11 @@ Enter the app immediately. A status pill at the bottom shows progress.
 ```
 ┌──────────┬──────────────┬─────────────────────────────┐
 │ Sidebar  │  Categories  │  Channels / posters         │  + preview pane
-│ Home     │  Favorites   │                             │
-│ Live TV  │  History     │                             │
-│ Movies   │  Catch-up    │                             │
-│ Series   │  All         │                             │
-│ Guide    │  …folders…   │                             │
-│ ⋯ More   │              │                             │
+│ Live TV  │  Favorites   │                             │
+│ Movies   │  History     │                             │
+│ Series   │  Catch-up    │                             │
+│ Guide    │  All         │                             │
+│ ⋯ More   │  …folders…   │                             │
 └──────────┴──────────────┴─────────────────────────────┘
       ← Left from a list jumps back to the column on its left
 ```
@@ -349,25 +348,7 @@ QR + PIN rather than typing it. A self-hosted Cloudflare Worker also works (one 
 
 ---
 
-## 🏠 Home
-
-### 🔥 Now Trending
-**Where:** the first Home row · Settings → Home screen → **Now Trending**
-Current TMDB charts, filtered to titles your provider can actually play. Up to 10, refreshed every
-five to eight days. Needs TMDB metadata turned on.
-
-### ▶️ Continue Watching
-Partly-watched films, episodes and recent channels, newest first. Hold focus on a card for 3 seconds
-and it expands into a preview — switch that off with **Play video in the hero row**.
-
-### ⏭️ The Continue chip
-**Where:** the top bar, every screen
-One press resumes the most recent thing — a film, the next episode, or your last channel.
-
-### 🧩 Rearrange Home
-**Where:** Settings → **Home screen** (per profile)
-Reorder or hide rows, filter the hero, and switch channel rows between **Cards** and **On Now** (an
-inline mini-guide).
+## 🧭 Sidebar
 
 ### 🧭 Trim the sidebar
 **Where:** Settings → **Sidebar Menu Customization**
@@ -403,7 +384,7 @@ Each profile has its own favourites, history, resume points and layout. Add a **
 
 ### 🚀 Where a profile opens
 **Where:** Settings → App → **App startup**
-**Home**, **Last channel**, **Live Favorites**, or one chosen channel picked from a searchable list.
+**Live TV**, **Last channel**, **Live Favorites**, or one chosen channel picked from a searchable list.
 
 ---
 

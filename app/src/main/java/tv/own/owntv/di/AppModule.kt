@@ -11,10 +11,8 @@ import tv.own.owntv.features.downloads.DownloadsViewModel
 import tv.own.owntv.features.recordings.RecordingsViewModel
 import tv.own.owntv.features.epg.EpgViewModel
 import tv.own.owntv.core.content.SearchReader
-import tv.own.owntv.core.home.HomeFeedReader
 import tv.own.owntv.core.live.GuideReader
 import tv.own.owntv.core.live.LiveEpgReader
-import tv.own.owntv.features.home.HomeViewModel
 import tv.own.owntv.features.live.LiveViewModel
 import tv.own.owntv.features.movies.MovieViewModel
 import tv.own.owntv.features.profiles.ProfileGateSessionViewModel
@@ -24,7 +22,6 @@ import tv.own.owntv.features.series.SeriesViewModel
 import tv.own.owntv.features.settings.LocalSyncViewModel
 import tv.own.owntv.features.settings.BackupViewModel
 import tv.own.owntv.features.settings.EpgSourcesViewModel
-import tv.own.owntv.features.settings.HomeSettingsViewModel
 import tv.own.owntv.features.settings.LanguageSettingsViewModel
 import tv.own.owntv.features.settings.SettingsViewModel
 import tv.own.owntv.features.setup.DisplaySizeViewModel
@@ -47,7 +44,6 @@ val appModule = module {
         tv.own.owntv.features.settings.TvBackupAppSettings(get<android.content.Context>())
     }
     viewModelOf(::ShellViewModel)
-    // Home's rails are core's, shared with the phone app; the view model only decorates them.
     // LiveEpgReader is registered because GuideReader now needs one: a guide row whose stored data
     // has run out falls back to the provider's short-EPG, which is this reader's to fetch. One
     // instance, so the grid, the Live rows and the preview pane share its cache instead of each
@@ -55,8 +51,6 @@ val appModule = module {
     singleOf(::LiveEpgReader)
     singleOf(::GuideReader)
     singleOf(::SearchReader)
-    singleOf(::HomeFeedReader)
-    viewModelOf(::HomeViewModel)
     viewModelOf(::SetupViewModel)
     viewModelOf(::DisplaySizeViewModel)
     // Takes a Context first; Koin resolves it from androidContext().
@@ -139,7 +133,6 @@ val appModule = module {
         )
     }
     viewModelOf(::LocalSyncViewModel)
-    viewModelOf(::HomeSettingsViewModel)
     viewModelOf(::LanguageSettingsViewModel)
     viewModelOf(::DownloadsViewModel)
     viewModelOf(::RecordingsViewModel)

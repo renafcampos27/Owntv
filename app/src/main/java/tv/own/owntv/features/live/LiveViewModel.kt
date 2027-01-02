@@ -2731,11 +2731,10 @@ class LiveViewModel(
         }
     }
 
-    /** Open a channel from a caller-owned rail (for example Home favorites), preserving that rail as the
-     *  playback browse/zap context instead of replacing it with provider-category metadata. */
+    /** Open a channel by id, from a reminder or a remote shortcut; CH+/CH− then follow its own category.
+     *  Returns false when the channel is gone or a newer tune took over during the lookup. */
     suspend fun ensurePlayingByIdAsync(
         channelId: Long,
-        zapChannels: List<ChannelEntity> = emptyList(),
         skipLocalResume: Boolean = false,
     ): Boolean {
         val wasFullscreenRequested = fullscreenTuneRequested
@@ -2746,12 +2745,7 @@ class LiveViewModel(
         if (!tuneSelection.owns(tuneId)) return false
         tuneSelection.check(tuneId)
         if (channel == null) { fullscreenTuneRequested = wasFullscreenRequested; return false }
-        if (zapChannels.isEmpty()) {
-            // A single Home "continue watching" tile has no browse rail of its own.
-            zapList.armFor(channel)
-        } else {
-            zapList.armFromBrowse(zapChannels, title = null, key = null, categoryId = null)
-        }
+        zapList.armFor(channel)
         if (skipLocalResume) {
             _localResumeChannel.value = null
             skipLocalResumeId = channel.id

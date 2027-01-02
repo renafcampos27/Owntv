@@ -96,14 +96,13 @@ fun Sidebar(
     // the D-pad. The profile avatar is pinned at the bottom (Phase 1). Full section labels live in the panes.
     val expanded = false
     // Phase 4 — Search left the rail for the top bar, so when Search is the active section there's no nav
-    // item to receive the entry-focus redirect below. Fall back to Home so BACK / left out of Search still
-    // lands in the rail instead of stranding focus in the content area.
+    // item to receive the entry-focus redirect below. Fall back to the first visible item so BACK / left out of
+    // Search still lands in the rail instead of stranding focus in the content area.
     // v4.3.0 — the selected section may also be hidden (Nav menu customization); if so, land focus on the
     // first visible browse item (or Settings if every browse item is hidden) so the rail always has a target.
     // Plan Z — Settings no longer has a rail item of its own: it lives behind More, so the rail's
     // target for both of them is the More item.
     val focusSection = when {
-        selected == MainSection.SEARCH -> MainSection.HOME
         selected == MainSection.SETTINGS || selected == MainSection.MORE -> MainSection.MORE
         selected in visibleSections -> selected
         else -> MainSection.browseOrder.firstOrNull { it in visibleSections } ?: MainSection.MORE
@@ -554,7 +553,6 @@ private fun NavLabel(text: String) {
 private val MainSection.navIcon: OwnTVIcon
     get() = when (this) {
         MainSection.SEARCH -> OwnTVIcon.SEARCH
-        MainSection.HOME -> OwnTVIcon.HOME
         MainSection.LIVE_TV -> OwnTVIcon.LIVE_TV
         MainSection.MOVIES -> OwnTVIcon.MOVIES
         MainSection.SERIES -> OwnTVIcon.SERIES

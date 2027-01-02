@@ -63,7 +63,7 @@ Questions, ideas, bug reports — **join the OwnTV Telegram group:**
 - An **error log you can export** for any stream that misbehaves
 
 ### 🧭 Browse
-- **Home** with Continue Watching and **Now Trending** (TMDB rankings matched to what your provider can actually play)
+- Opens straight on the channel list
 - Live TV · Movies · Series · Downloads · Guide, with per-profile row order, Favorites, History and search
 - **Multiple playlists** at once, with provider labels everywhere they could be confused
 - Rename, hide, reorder and combine categories; bulk rename rules
@@ -86,7 +86,7 @@ Questions, ideas, bug reports — **join the OwnTV Telegram group:**
 
 ### 👥 Profiles & Downloads
 - Multiple profiles with their own favourites, history and resume points, PIN locks and a Kids mode
-- Per-profile startup: Home, last channel, Favorites, or one chosen channel
+- Per-profile startup: Live TV, last channel, Favorites, or one chosen channel
 - Offline movies and episodes with pause, resume, retry and a storage bar
 
 ### 🎨 Look & robustness
@@ -105,8 +105,7 @@ Questions, ideas, bug reports — **join the OwnTV Telegram group:**
 
 <table>
   <tr>
-    <td align="center"><img src="extras/screenshots/Home.png" alt="Home screen"><br><sub>Home — Continue Watching</sub></td>
-    <td align="center"><img src="extras/screenshots/LiveTV_with_PreviewON.png" alt="Live TV with preview"><br><sub>Live TV — preview playing</sub></td>
+    <td align="center" colspan="2"><img src="extras/screenshots/LiveTV_with_PreviewON.png" alt="Live TV with preview"><br><sub>Live TV — preview playing</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="extras/screenshots/EPG_loaded.png" alt="TV Guide"><br><sub>TV Guide (EPG)</sub></td>

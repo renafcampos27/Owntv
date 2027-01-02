@@ -52,16 +52,6 @@ fun NavDuotoneIcon(
         }
 
         when (section) {
-            // ---- Home — house + roof + signal dash --------------------------------
-            MainSection.HOME -> {
-                drawPath(polyC(17f,47f, 50f,17f, 83f,47f, 83f,83f, 17f,83f), soft)
-                drawPath(poly(17f,47f, 50f,17f, 83f,47f), fill, style = stroke)
-                drawPath(poly(27f,83f, 27f,44f), fill, style = stroke)
-                drawPath(poly(73f,83f, 73f,44f), fill, style = stroke)
-                drawPath(poly(42f,42f, 58f,42f), fill, style = stroke) // signal dash
-                drawPath(polyC(40f,83f, 40f,61f, 60f,61f, 60f,83f), soft)
-            }
-
             // ---- Live TV — screen + stand + broadcast arcs -----------------------
             MainSection.LIVE_TV -> {
                 rect(17f, 29f, 67f, 44f, 10f, fill, stroke)

@@ -2,7 +2,6 @@ package tv.own.owntv.di
 
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
-import tv.own.owntv.player.HeroPreviewEngine
 import tv.own.owntv.player.LivePreviewEngine
 import tv.own.owntv.player.OwnTVPlayer
 
@@ -36,25 +35,6 @@ val playerModule = module {
     // context, streamingHttp, diagnostics, settings, connectivity (auto-resume when the network
     // returns), playbackPrefs (per-channel zoom/volume)
     single { LivePreviewEngine(androidContext(), get(), get(), get(), get(), get()) }
-    // Muted ExoPlayer engine for the Home hero preview. The guard asks whether another engine or
-    // OpenStreamRegistry claim (excluding the preview's own session) is already streaming, so a
-    // one-session provider isn't locked out by the hero preview (F19d).
-    single {
-        val openStreams = get<tv.own.owntv.core.live.OpenStreamRegistry>()
-        lateinit var heroEngine: HeroPreviewEngine
-        heroEngine = HeroPreviewEngine(
-            context = androidContext(),
-            streamingHttp = get(),
-            settings = get(),
-            streamInUse = {
-                get<OwnTVPlayer>().hasActiveStream ||
-                    get<LivePreviewEngine>().currentUrl != null ||
-                    openStreams.claims.value.any { it.id != heroEngine.activeClaimId }
-            },
-            openStreams = openStreams,
-        )
-        heroEngine
-    }
     // Android TV audio-focus policy for all supported boxes.
     single {
         val context = androidContext()

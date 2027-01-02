@@ -53,7 +53,6 @@ fun TopBar(
     playlistName: String,
     playlistInteractive: Boolean = false,
     onPlaylistClick: () -> Unit = {},
-    playlistDownFocusRequester: FocusRequester? = null,
     // Audio Mode (plan §8): the now-playing bar, shown while PlayerMode.AUDIO
     // is active. Null = not in Audio Mode.
     audioBar: (@Composable () -> Unit)? = null,
@@ -103,7 +102,6 @@ fun TopBar(
                     label = playlistName,
                     interactive = playlistInteractive,
                     onClick = onPlaylistClick,
-                    downFocusRequester = playlistDownFocusRequester,
                 )
             }
         }

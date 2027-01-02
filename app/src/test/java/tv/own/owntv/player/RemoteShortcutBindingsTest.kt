@@ -27,7 +27,8 @@ class RemoteShortcutBindingsTest {
         )
 
         assertEquals(expected.toSet(), RemoteShortcutBindings.decode(RemoteShortcutBindings.encode(expected)).toSet())
-        assertTrue(RemoteShortcutBindings.decode(setOf("bad", "1|NOPE|OPEN_HOME")).isEmpty())
+        // OPEN_HOME was removed with the Home screen; a button still bound to it simply has no shortcut.
+        assertTrue(RemoteShortcutBindings.decode(setOf("bad", "1|NOPE|OPEN_GUIDE", "1|SHORT|OPEN_HOME")).isEmpty())
     }
 
     @Test
