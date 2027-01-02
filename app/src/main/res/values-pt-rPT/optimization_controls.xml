@@ -63,12 +63,9 @@
     <string name="settings_channel_batch_field_item">%1$s: %2$s</string>
     <string name="settings_channel_batch_separator">; </string>
 
-    <string name="recording_storage_usable">Espaço utilizável: %1$s GB</string>
-    <string name="recording_storage_estimated_capacity">Capacidade estimada: ~%1$s</string>
     <string name="recording_storage_hours_minutes">%1$d h %2$d min</string>
     <string name="recording_storage_hours">%1$d h</string>
     <string name="recording_storage_minutes">%1$d min</string>
-    <string name="recording_storage_disclaimer">Estimativa aproximada baseada em transmissão HD (~5 Mbps); sujeita a variações de bitrate e da quota do armazenamento.</string>
 
     <string name="channel_press_hint_hold">2s: Versões · 3s: Menu</string>
     <string name="channel_press_hint_versions">Soltar agora: Versões do Canal</string>
@@ -86,4 +83,7 @@
     <string name="settings_versions_page_description">Juntar as versões HD, FHD e 4K de um canal, e o que fazer quando uma não abre.</string>
     <string name="settings_start_page">Abrir com a box</string>
     <string name="settings_start_page_description">Abrir o OwnTV sozinho quando a box liga ou acorda.</string>
+    <string name="recording_size_gb">%1$s GB</string>
+    <string name="recording_storage_fits">Cabem cerca de %1$s de gravação</string>
+    <string name="recording_storage_full">Sem espaço para gravar</string>
 </resources>

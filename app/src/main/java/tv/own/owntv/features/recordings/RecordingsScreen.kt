@@ -12,7 +12,6 @@ import tv.own.owntv.R
 import androidx.compose.ui.platform.testTag
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,12 +34,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -53,22 +53,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.own.owntv.ui.images.ChannelLogoImage
+import kotlinx.coroutines.flow.first
 import org.koin.androidx.compose.koinViewModel
 import tv.own.owntv.core.database.entity.RecordingEntity
 import tv.own.owntv.core.model.RecordingStatus
 import tv.own.owntv.core.model.RecordingFailure
 import tv.own.owntv.core.recording.RecordingRules
-import tv.own.owntv.core.recording.RecordingStorageInfo
-import tv.own.owntv.ui.components.ContentPanelFill
 import tv.own.owntv.ui.components.OwnTVButton
 import tv.own.owntv.ui.components.OwnTVButtonStyle
 import tv.own.owntv.ui.components.OwnTVIcon
-import tv.own.owntv.ui.components.roundedPanel
-import tv.own.owntv.ui.components.trapVerticalFocusExit
 import tv.own.owntv.ui.format.formatBestDateTime
-import tv.own.owntv.ui.theme.Dimens
 import tv.own.owntv.ui.theme.OwnTVTheme
-import tv.own.owntv.ui.theme.screenTitle
 
 /**
  * Everything the recorder has done, is doing, or could not do.
@@ -80,14 +75,13 @@ import tv.own.owntv.ui.theme.screenTitle
 fun RecordingsScreen(
     onFullscreen: () -> Unit,
     onChildFocused: () -> Unit,
-    onBack: () -> Unit,
+    /** Where the remote lands in this list: the recording just watched, or the first one to watch. */
+    entryFocus: FocusRequester,
+    /** What takes the focus when there is no recording to land on. */
+    emptyFocus: FocusRequester,
     modifier: Modifier = Modifier,
-    /**
-     * Draw only the list. Downloads hosts this as its **Live TV** tab and already owns the panel,
-     * the title, the storage bar and the folder button — a recording is a download of a live
-     * channel, so it shares that screen's chrome rather than repeating it inside it.
-     */
-    embedded: Boolean = false,
+    restoreFocus: Boolean = false,
+    onRestored: () -> Unit = {},
     vm: RecordingsViewModel = koinViewModel(),
 ) {
 
@@ -96,7 +90,6 @@ fun RecordingsScreen(
     val unarmedIds by vm.unarmedRecordingIds.collectAsStateWithLifecycle()
     val rearmingIds by vm.rearmingIds.collectAsStateWithLifecycle()
     val deletingIds by vm.deletingIds.collectAsStateWithLifecycle()
-    val storage by vm.storage.collectAsStateWithLifecycle()
     val unavailableFiles by vm.unavailableFiles.collectAsStateWithLifecycle()
     val externalPlayerOn by vm.externalPlayerOn.collectAsStateWithLifecycle()
     val colors = OwnTVTheme.colors
@@ -171,12 +164,21 @@ fun RecordingsScreen(
 
     val recoveries = remember(rows) { tv.own.owntv.core.recording.RecordingIntegrity.latestRecoveries(rows) }
     val listRows = remember(rows) { buildRecordingRows(rows) }
-    val firstItemId = listRows.firstNotNullOfOrNull { (it as? RecordingListRow.Item)?.recording?.id }
+    val lastPlayedId by vm.lastPlayedId.collectAsStateWithLifecycle()
+    // Never a row whose first button cancels or stops: arriving and pressing OK must not undo anything.
+    val entryId = remember(listRows, lastPlayedId, externalPlayerOn) {
+        recordingEntryId(listRows.mapNotNull { (it as? RecordingListRow.Item)?.recording }, lastPlayedId, !externalPlayerOn)
+    }
 
     val focusProfileId by vm.focusProfileId.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val firstFocus = remember { FocusRequester() }
+    val currentEntryId by rememberUpdatedState(entryId)
+    val currentRows by rememberUpdatedState(listRows)
     val contextFocus = remember { FocusRequester() }
+    // Once a row has had the remote, the way back into the list is that row, not the first one again.
+    // Removing a row throws the focus out of the list, so this also decides where a deletion lands.
+    var lastRowId by remember(focusProfileId) { mutableStateOf<Long?>(null) }
+    val returnId = lastRowId?.takeIf { id -> listRows.any { (it as? RecordingListRow.Item)?.recording?.id == id } } ?: entryId
 
     // Acting on a row can remove it — stopping a recording moves it out of "Recording now", deleting
     // takes it away entirely. Without this, focus escapes to the sidebar every time. Same shape as
@@ -217,78 +219,44 @@ fun RecordingsScreen(
         if (items.isEmpty()) {
             contextId = null
             contextIndex = -1
-            firstFocus.requestBoundedFocus(actionFocusGuard, contextRevision)
+            emptyFocus.requestBoundedFocus(actionFocusGuard, contextRevision)
             return@LaunchedEffect
         }
         val neighbour = listFocusTarget(listRows.map { (it as? RecordingListRow.Item)?.recording?.id }, target, contextIndex)
             ?: return@LaunchedEffect
         contextId = neighbour.id
+        lastRowId = neighbour.id
         listState.scrollToItem(neighbour.visualIndex)
         contextFocus.requestBoundedFocus(actionFocusGuard, contextRevision)
         contextIndex = -1
     }
 
-    // Arriving on the screen has to land focus on the first row itself. The `onEnter` below only
-    // fires when focus *moves into* the group, and opening this from More gives it nothing to move
-    // from — so the screen opened with nothing focused at all and the first OK press went nowhere,
-    // until a stray RIGHT happened to put focus somewhere. Waits a frame so the row exists to take
-    // it, and stands aside once a row has been acted on, which the restore above already owns.
-    // Embedded, the host owns arrival focus — it lands on its tab strip, and grabbing focus down
-    // into this list from here would pull the user past the tabs and the folder button every time.
-    var arrivalDone by remember { mutableStateOf(false) }
-    LaunchedEffect(firstItemId, embedded) {
-        if (arrivalDone || embedded || firstItemId == null || contextId != null) return@LaunchedEffect
-        arrivalDone = true
-        withFrameNanos { }
-        runCatching { firstFocus.requestFocus() }
+    // Arriving lands on the recording to watch, and coming back from the player on the one just watched.
+    // The rows come from the database a moment later. Meanwhile the button holds the focus, and gives it
+    // up only if nothing was pressed since.
+    LaunchedEffect(Unit) {
+        val revision = actionFocusGuard.revision
+        val entry = snapshotFlow { currentEntryId }
+        val id = kotlinx.coroutines.withTimeoutOrNull(ENTRY_WAIT_MS) { entry.first { it != null } }
+            ?: run {
+                emptyFocus.requestBoundedFocus(actionFocusGuard, revision)
+                kotlinx.coroutines.withTimeoutOrNull(ENTRY_LATE_MS) { entry.first { it != null } }
+            }
+        if (restoreFocus) onRestored()
+        val index = currentRows.indexOfFirst { (it as? RecordingListRow.Item)?.recording?.id == id }
+        if (id == null || index < 0 || actionFocusGuard.revision != revision) return@LaunchedEffect
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == index && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }) {
+            listState.scrollToItem((index - 1).coerceAtLeast(0))
+        }
+        entryFocus.requestBoundedFocus(actionFocusGuard, revision)
     }
 
     Column(
         modifier = modifier.cancelPendingFocusOnInput(actionFocusGuard).testTag("owntv_recordings_screen")
             .fillMaxSize()
-            .then(if (embedded) Modifier else Modifier.roundedPanel(fillColor = ContentPanelFill))
-            // Both of these belong to whoever owns the screen, and embedded that is Downloads. Kept
-            // here they made a second trap inside the host's: once focus was in this list, Up could
-            // not climb back out to the tab strip or the folder button — the list became a dead end.
-            .then(
-                if (embedded) {
-                    Modifier
-                } else {
-                    Modifier
-                        .focusProperties { onEnter = { runCatching { firstFocus.requestFocus() } } }
-                        .trapVerticalFocusExit()
-                },
-            )
             .focusGroup()
-            .onFocusChanged { if (it.hasFocus) onChildFocused() }
-            .then(
-                if (embedded) {
-                    Modifier
-                } else {
-                    Modifier.padding(horizontal = Dimens.ScreenPaddingH, vertical = Dimens.ScreenPaddingV)
-                },
-            ),
+            .onFocusChanged { if (it.hasFocus) onChildFocused() },
     ) {
-        if (!embedded) {
-            Text(
-                stringResource(CoreR.string.recording_title),
-                style = MaterialTheme.typography.screenTitle,
-                color = colors.onSurface,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(CoreR.string.recording_description),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(18.dp))
-
-            storage?.let {
-                StorageBar(it)
-                Spacer(Modifier.height(16.dp))
-            }
-        }
-
         if (!timersAreExact && rows.any { it.status == RecordingStatus.SCHEDULED }) {
             Text(
                 stringResource(CoreR.string.settings_recording_timers_inexact),
@@ -299,7 +267,7 @@ fun RecordingsScreen(
         }
 
         if (listRows.isEmpty()) {
-            Box(Modifier.fillMaxSize().focusRequester(firstFocus).focusable(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     stringResource(CoreR.string.recording_empty),
                     color = colors.onSurfaceVariant,
@@ -318,6 +286,7 @@ fun RecordingsScreen(
                         is RecordingListRow.Item -> {
                             val recording = r.recording
                             RecordingRow(
+                                modifier = Modifier.onFocusChanged { if (it.hasFocus) lastRowId = recording.id },
                                 recording = recording,
                                 availability = unavailableFiles[recording.id],
                                 needsRearm = recording.id in unarmedIds,
@@ -325,11 +294,9 @@ fun RecordingsScreen(
                                 onRearm = { contextId = recording.id; contextIndex = index; contextRevision = actionFocusGuard.revision; contextStatus = recording.status;
                                     contextNeedsRearm = true; contextRearming = true; vm.rearm(recording) },
                                 recovery = recoveries[recording.id],
-                                focusModifier = when {
-                                    recording.id == contextId -> Modifier.focusRequester(contextFocus)
-                                    recording.id == firstItemId -> Modifier.focusRequester(firstFocus)
-                                    else -> Modifier
-                                },
+                                focusModifier = Modifier
+                                    .then(if (recording.id == contextId) Modifier.focusRequester(contextFocus) else Modifier)
+                                    .then(if (recording.id == returnId) Modifier.focusRequester(entryFocus) else Modifier),
                                 onPlay = { vm.play(recording) { if (!externalPlayerOn) onFullscreen() } },
                                 allowInProgress = !externalPlayerOn,
                                 onStop = { contextId = recording.id; contextIndex = index; contextRevision = actionFocusGuard.revision; contextStatus = recording.status; vm.stop(recording) },
@@ -346,11 +313,6 @@ fun RecordingsScreen(
             }
         }
     }
-
-    // Back returns to the More hub rather than to the rail, the same way every other More page does.
-    // Not when embedded: as a tab inside Downloads there is no page of its own to leave, and taking
-    // Back here swallowed it — the remote's Back key did nothing at all on the whole screen.
-    if (!embedded) androidx.activity.compose.BackHandler(onBack = onBack)
 }
 
 /** Most urgent groups first; partial captures are separate from saved files. */
@@ -447,12 +409,12 @@ private fun RecordingRow(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
     deleting: Boolean = false,
 ) {
     val colors = OwnTVTheme.colors
 
-    val growing = allowInProgress && recording.status == RecordingStatus.RECORDING &&
-        !recording.archivePaused && recording.hlsCheckpoint != null && recording.capturedDurationMs > 0
+    val growing = isGrowing(recording, allowInProgress)
     val information: @Composable RowScope.() -> Unit = {
         Box(
             Modifier
@@ -489,19 +451,6 @@ private fun RecordingRow(
                 Text(it, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
             IntegrityDetails(recording, recovery)
-            // The whole path, not a crumb. "TV" says which folder inside the download root; it does
-            // not say which disk, and on a television with an internal drive and a USB stick that is
-            // the only part worth reading. Two lines so a long path is shown rather than clipped.
-            recording.filePath?.takeIf { it.isNotBlank() }?.let { path ->
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    path,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
     val actions: @Composable RowScope.() -> Unit = {
@@ -572,7 +521,7 @@ private fun RecordingRow(
             )
         }
     }
-    val rowModifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+    val rowModifier = modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
         .background(colors.surfaceContainerHigh).padding(14.dp)
     Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
             information()
@@ -605,7 +554,7 @@ private fun StatusLine(recording: RecordingEntity, needsRearm: Boolean) {
             buildList {
                 add(stringResource(CoreR.string.recording_group_now))
                 if (recording.capturedDurationMs > 0) add(stringResource(CoreR.string.recording_captured_duration, captureDurationText(recording.capturedDurationMs)))
-                if (recording.bytes > 0) add(stringResource(CoreR.string.common_size_mb, sizeMb(recording.bytes)))
+                if (recording.bytes > 0) add(sizeText(recording.bytes))
             }.joinToString(stringResource(CoreR.string.content_epg_bits_separator)),
             style = MaterialTheme.typography.bodySmall,
             color = colors.primary,
@@ -619,13 +568,13 @@ private fun StatusLine(recording: RecordingEntity, needsRearm: Boolean) {
         RecordingStatus.COMPLETED, RecordingStatus.PARTIAL -> Column {
             Text(
                 buildList {
-                    add(stringResource(if (recording.status == RecordingStatus.PARTIAL) CoreR.string.recording_group_partial else CoreR.string.recording_file_saved))
+                    add(whenText(recording.programmeStartMs))
                     if (recording.capturedDurationMs > 0) {
                         add(stringResource(CoreR.string.recording_captured_duration, captureDurationText(recording.capturedDurationMs)))
                     } else {
                         add(stringResource(CoreR.string.recording_duration_unmeasured))
                     }
-                    if (recording.bytes > 0) add(stringResource(CoreR.string.common_size_mb, sizeMb(recording.bytes)))
+                    if (recording.bytes > 0) add(sizeText(recording.bytes))
                 }.joinToString(stringResource(CoreR.string.content_epg_bits_separator)),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.primary,
@@ -654,10 +603,11 @@ private fun IntegrityDetails(row: RecordingEntity, recovery: RecordingEntity?) {
     Column {
         if (row.status == RecordingStatus.RECORDING || row.status == RecordingStatus.PARTIAL ||
             row.status == RecordingStatus.COMPLETED || row.status == RecordingStatus.FAILED) {
-            Text(stringResource(CoreR.string.recording_expected_duration, captureDurationText((row.programmeStopMs - row.programmeStartMs).coerceAtLeast(0))),
+            // Said twice, the same hour only hides the recording that really came out short.
+            if (!capturedWholeProgramme(row)) Text(stringResource(CoreR.string.recording_expected_duration, captureDurationText((row.programmeStopMs - row.programmeStartMs).coerceAtLeast(0))),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             val captureWindow = (row.stopMs - row.startMs).coerceAtLeast(0)
-            if (row.recoveryOfId == null && captureWindow != row.programmeStopMs - row.programmeStartMs) {
+            if (!capturedWholeProgramme(row) && row.recoveryOfId == null && captureWindow != row.programmeStopMs - row.programmeStartMs) {
                 Text(stringResource(CoreR.string.recording_capture_window, captureDurationText(captureWindow)),
                     style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
@@ -705,19 +655,19 @@ private fun IntegrityDetails(row: RecordingEntity, recovery: RecordingEntity?) {
     }
 }
 
-/** Megabytes to one decimal, formatted for the locale. Same shape as the Downloads screen's. */
-private fun sizeMb(bytes: Long): String =
-    tv.own.owntv.ui.format.OneDecimalFormatter.format(bytes / 1_048_576.0)
+/** One decimal, in gigabytes from one up: nobody compares "1 430,5 MB" with the free space in GB. */
+@Composable
+private fun sizeText(bytes: Long): String =
+    if (bytes >= 1_073_741_824L) stringResource(R.string.recording_size_gb, tv.own.owntv.ui.format.OneDecimalFormatter.format(bytes / 1_073_741_824.0))
+    else stringResource(CoreR.string.common_size_mb, tv.own.owntv.ui.format.OneDecimalFormatter.format(bytes / 1_048_576.0))
 
 internal fun splitEstimatedDuration(durationMs: Long): Pair<Long, Long> {
     val totalMinutes = durationMs.coerceAtLeast(0) / 60_000L
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
-    return Pair(hours, minutes)
+    return Pair(totalMinutes / 60L, totalMinutes % 60L)
 }
 
 @Composable
-private fun estimatedDurationText(durationMs: Long): String {
+internal fun estimatedDurationText(durationMs: Long): String {
     val (hours, minutes) = splitEstimatedDuration(durationMs)
     return when {
         hours > 0L && minutes > 0L -> stringResource(R.string.recording_storage_hours_minutes, hours, minutes)
@@ -726,79 +676,29 @@ private fun estimatedDurationText(durationMs: Long): String {
     }
 }
 
-@Composable
-private fun StorageBar(info: RecordingStorageInfo) {
-    val colors = OwnTVTheme.colors
+private const val ENTRY_WAIT_MS = 600L
+private const val ENTRY_LATE_MS = 5_000L
 
-    val used = (info.totalBytes - info.freeBytes).coerceAtLeast(0L)
-    val fraction = if (info.totalBytes > 0) (used.toFloat() / info.totalBytes).coerceIn(0f, 1f) else 0f
-    Column(Modifier.fillMaxWidth()) {
-        RecordingStorageHeader() {
-            Text(
-                stringResource(CoreR.string.content_downloads_storage),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (info.known) stringResource(
-                    CoreR.string.content_downloads_storage_free,
-                    gigabytes(info.freeBytes),
-                    gigabytes(info.totalBytes),
-                ) else stringResource(CoreR.string.media_space_unknown),
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.primary,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(colors.surfaceContainerLowest),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(colors.primary),
-            )
-        }
-        if (info.known) {
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    stringResource(R.string.recording_storage_usable, gigabytes(info.writableBytes)),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (info.writableBytes > 0L) colors.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                )
-                Text(
-                    stringResource(
-                        R.string.recording_storage_estimated_capacity,
-                        estimatedDurationText(info.estimatedRemainingMs),
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (info.writableBytes > 0L) colors.primary else colors.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                stringResource(R.string.recording_storage_disclaimer),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant.copy(alpha = 0.75f),
-            )
-        }
-    }
+/** The row the remote lands on: the one just watched if it is still there, else the first that can be watched. */
+internal fun recordingEntryId(rows: List<RecordingEntity>, lastPlayedId: Long?, allowInProgress: Boolean): Long? =
+    rows.firstOrNull { it.id == lastPlayedId && opensPlayer(it, allowInProgress) }?.id
+        ?: rows.firstOrNull { opensPlayer(it, allowInProgress) }?.id
+
+private fun opensPlayer(row: RecordingEntity, allowInProgress: Boolean): Boolean = when (row.status) {
+    RecordingStatus.COMPLETED, RecordingStatus.PARTIAL ->
+        !row.archivePaused && tv.own.owntv.core.recording.RecordingIntegrity.canPlay(row)
+    RecordingStatus.RECORDING -> isGrowing(row, allowInProgress)
+    else -> false
 }
+
+private fun isGrowing(row: RecordingEntity, allowInProgress: Boolean): Boolean =
+    allowInProgress && row.status == RecordingStatus.RECORDING &&
+        !row.archivePaused && row.hlsCheckpoint != null && row.capturedDurationMs > 0
+
+/** Saved and, within a minute, at least as long as the programme. */
+internal fun capturedWholeProgramme(row: RecordingEntity): Boolean =
+    row.status == RecordingStatus.COMPLETED && row.capturedDurationMs > 0 &&
+        row.capturedDurationMs >= row.programmeStopMs - row.programmeStartMs - 60_000L
 
 /**
  * When a scheduled recording starts — day, date and time.
@@ -811,12 +711,3 @@ private fun StorageBar(info: RecordingStorageInfo) {
 @Composable
 private fun whenText(atMs: Long): String =
     formatBestDateTime(LocalContext.current, "EEEdMMMjm", atMs)
-
-private fun decimal(value: Double): String = tv.own.owntv.ui.format.OneDecimalFormatter.format(value)
-
-private fun gigabytes(bytes: Long): String = decimal(bytes.coerceAtLeast(0) / 1_073_741_824.0)
-
-@Composable
-private fun RecordingStorageHeader(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
-}

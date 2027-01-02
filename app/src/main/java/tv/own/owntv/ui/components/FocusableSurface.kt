@@ -208,6 +208,12 @@ if (focused && glassy && surface == GlassSurface.CARDS) {
             .then(
                 when {
                     showBorder && focused && lit -> Modifier.border(1.6.dp, focusLight, shape)
+                    // A solid accent button is filled with the very colour the ring is drawn in, so the
+                    // ring vanished and the remote cursor with it. There the ring turns to the text
+                    // colour, kept off the fill by a thin dark gap.
+                    showBorder && focused && solidBrandAnchor && borderColor == containerState -> Modifier
+                        .border(focusBorderWidth, colors.onSurface, shape) // outermost modifier: drawn last
+                        .border(focusBorderWidth * 2, colors.onPrimary, shape)
                     showBorder && focused -> Modifier.border(
                         focusBorderWidth,
                         borderColor,

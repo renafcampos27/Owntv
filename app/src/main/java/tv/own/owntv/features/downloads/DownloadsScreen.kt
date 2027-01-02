@@ -97,7 +97,7 @@ fun DownloadsScreen(
     // Which type this screen is showing. Live TV is first and is where a remote lands, because a
     // recording is the one thing here that can be *running* and wanting attention.
     val tab = DownloadsTab.LIVE
-    val tabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val entryFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 
     // Which tab holds which kind is core's rule (MediaFolders.folderFor), and the comment that used
     // to sit here was the bug: it said `mediaType` on a download is only ever MOVIE or SERIES. It is
@@ -159,7 +159,7 @@ fun DownloadsScreen(
         val items = rows.filterIsInstance<DownloadListRow.Item>()
         if (items.isEmpty()) {
             contextId = null; contextIndex = -1
-            tabFocus.requestBoundedFocus(actionFocusGuard, contextRevision)
+            gearFocus.requestBoundedFocus(actionFocusGuard, contextRevision)
             return@LaunchedEffect
         }
         val neighbor = listFocusTarget(rows.map { (it as? DownloadListRow.Item)?.download?.id }, targetId, contextIndex)
@@ -173,7 +173,7 @@ fun DownloadsScreen(
     // grouped rows, so headers don't throw the target off).
     LaunchedEffect(restoreFocus, rows) {
         if (!restoreFocus) return@LaunchedEffect
-        if (shown.isEmpty()) { tabFocus.requestBoundedFocus(actionFocusGuard); onRestored(); return@LaunchedEffect }
+        if (tab == DownloadsTab.LIVE) return@LaunchedEffect // the recordings list restores its own row
         val restoreRevision = actionFocusGuard.revision
         val idx = lastPlayedId?.let { id -> rows.indexOfFirst { it is DownloadListRow.Item && it.download.id == id } } ?: -1
         if (idx >= 0) {
@@ -183,21 +183,13 @@ fun DownloadsScreen(
         onRestored()
     }
 
-    // Arriving lands on the tab strip, the same as Favourites and History: the first thing a remote
-    // wants here is to choose a type, and from the strip the folder button is one press right.
-    LaunchedEffect(Unit) {
-        if (restoreFocus) return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { tabFocus.requestFocus() }
-    }
-
     Column(
         modifier = modifier.cancelPendingFocusOnInput(actionFocusGuard).fillMaxSize().roundedPanel(fillColor = ContentPanelFill)
             // Route spatial D-pad entries to the tab strip rather than to whatever row happens to be
             // horizontally aligned. It used to be the first download row, which on the Live TV tab
             // does not exist at all — so entry landed nowhere and the tabs and the folder button
             // could not be reached. onEnter fires only for directional entry from outside.
-            .focusProperties { onEnter = { runCatching { tabFocus.requestFocus() } } }
+            .focusProperties { onEnter = { if (!runCatching { entryFocus.requestFocus() }.getOrDefault(false)) runCatching { gearFocus.requestFocus() } } }
             // Held Up/Down can outrun the lazy list's composition and escape this pane
             // (landing on the top bar) — trap vertical exits; Left/Right/Back leave normally.
             .trapVerticalFocusExit()
@@ -242,29 +234,10 @@ fun DownloadsScreen(
         // One bar for the whole screen: recordings and downloads share a root folder and therefore
         // share the free space, so showing it per tab would be the same number drawn three times.
         storage?.let {
-            StorageBar(it)
+            val room by koinViewModel<tv.own.owntv.features.recordings.RecordingsViewModel>().storage.collectAsStateWithLifecycle()
+            StorageBar(it, room?.takeIf { info -> info.known }?.estimatedRemainingMs)
             Spacer(Modifier.height(14.dp))
         }
-
-        // Below the bar: the bar describes the disk all three tabs share, so it reads as a heading
-        // for them rather than as something belonging to whichever tab is open.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            listOf(DownloadsTab.LIVE).forEach { entry ->
-                OwnTVButton(
-                    label = stringResource(entry.labelRes),
-                    onClick = { },
-                    style = if (entry == tab) OwnTVButtonStyle.PRIMARY else OwnTVButtonStyle.SECONDARY,
-                    selected = entry == tab,
-                    compact = true,
-                    modifier = if (entry == DownloadsTab.LIVE) Modifier.focusRequester(tabFocus) else Modifier,
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
 
         // A recording is a download of a live channel, so it is this screen's Live TV tab rather
         // than a separate place to look.
@@ -272,8 +245,10 @@ fun DownloadsScreen(
             RecordingsScreen(
                 onFullscreen = onFullscreen,
                 onChildFocused = onChildFocused,
-                onBack = {},
-                embedded = true,
+                entryFocus = entryFocus,
+                emptyFocus = gearFocus,
+                restoreFocus = restoreFocus,
+                onRestored = onRestored,
                 modifier = Modifier.fillMaxSize(),
             )
             return@Column
@@ -368,12 +343,23 @@ private fun SectionHeader(group: DownloadGroup, count: Int) {
 }
 
 @Composable
-private fun StorageBar(info: tv.own.owntv.core.download.DownloadStorageInfo) {
+private fun StorageBar(info: tv.own.owntv.core.download.DownloadStorageInfo, recordableMs: Long?) {
     val colors = OwnTVTheme.colors
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(CoreR.string.content_downloads_storage), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
+            // Hours, because free gigabytes do not say whether tonight's match fits. Already net of the
+            // reserve and of the recording quota.
+            recordableMs?.let {
+                Text(
+                    if (it < 60_000L) stringResource(R.string.recording_storage_full)
+                    else stringResource(R.string.recording_storage_fits, tv.own.owntv.features.recordings.estimatedDurationText(it)),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (it < 60_000L) MaterialTheme.colorScheme.error else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 14.dp),
+                )
+            }
             Text(stringResource(CoreR.string.content_downloads_storage_free, storageSize(info.freeBytes, stringResource(CoreR.string.content_downloads_unknown_size)), storageSize(info.totalBytes, stringResource(CoreR.string.content_downloads_unknown_size))), style = MaterialTheme.typography.labelLarge, color = colors.primary, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))
