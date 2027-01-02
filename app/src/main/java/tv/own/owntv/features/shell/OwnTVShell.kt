@@ -904,7 +904,10 @@ fun OwnTVShell(
 
     // Stop a leftover live preview when you leave the Live section (but never while fullscreen/mini plays).
     LaunchedEffect(selectedSection, playerMode) {
-        if (selectedSection != MainSection.LIVE_TV && playerMode == PlayerMode.NONE) player.stop()
+        if (selectedSection != MainSection.LIVE_TV && playerMode == PlayerMode.NONE) {
+            player.stop()
+            liveVm.stopPreviewOutsideList()
+        }
     }
 
     BackHandler {

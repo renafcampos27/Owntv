@@ -3446,6 +3446,18 @@ class LiveViewModel(
         if (!fullscreenTuneRequested && !liveOnExo.value) stopPreview()
     }
 
+    /** The list left the screen: its pane must not carry on as sound without a picture, holding the
+     *  provider's connection. The channel stays selected, so coming back finds it. A tune on its way to
+     *  full screen is not the pane's. */
+    fun stopPreviewOutsideList() {
+        if (fullscreenTuneRequested) return
+        disposeLocalTimeshift()
+        cancelChannelRecovery()
+        clearTimeshift()
+        liveTuner.stop()
+        _playingChannel.value = null
+    }
+
     fun stopPreview() {
         disposeLocalTimeshift()
         cancelChannelRecovery()
